@@ -1,0 +1,129 @@
+﻿import { pgTable, text, timestamp, uuid, integer, numeric, boolean, pgEnum, jsonb, index, uniqueIndex } from "drizzle-orm/pg-core";
+import { relations } from "drizzle-orm";
+
+export const tripStatusEnum = pgEnum("trip_status", [
+  "requested",
+  "searching_driver",
+  "driver_found",
+  "driver_en_route",
+  "in_progress",
+  "completed",
+  "cancelled",
+]);
+
+export const transactionTypeEnum = pgEnum("transaction_type", ["credit", "debit", "refund", "ride_payment"]);
+export const paymentMethodTypeEnum = pgEnum("payment_method_type", ["card", "pix", "cash", "wallet"]);
+
+export const users = pgTable("users", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  clerkUserId: text("clerk_user_id").notNull(),
+  email: text("email"),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+}, (t) => [uniqueIndex("users_clerk_user_id_idx").on(t.clerkUserId)]);
+
+export const profiles = pgTable("profiles", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  fullName: text("full_name").notNull(),
+  phone: text("phone"),
+  avatarUrl: text("avatar_url"),
+  acceptedTermsAt: timestamp("accepted_terms_at", { withTimezone: true }),
+  acceptedPrivacyAt: timestamp("accepted_privacy_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+}, (t) => [uniqueIndex("profiles_user_id_idx").on(t.userId)]);
+
+export const savedPlaces = pgTable("saved_places", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  label: text("label").notNull(),
+  address: text("address").notNull(),
+  latitude: numeric("latitude", { precision: 10, scale: 7 }).notNull(),
+  longitude: numeric("longitude", { precision: 10, scale: 7 }).notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+}, (t) => [index("saved_places_user_id_idx").on(t.userId)]);
+
+export const paymentMethods = pgTable("payment_methods", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  type: paymentMethodTypeEnum("type").notNull(),
+  label: text("label").notNull(),
+  brand: text("brand"),
+  last4: text("last4"),
+  isDefault: boolean("is_default").default(false).notNull(),
+  active: boolean("active").default(true).notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+}, (t) => [index("payment_methods_user_id_idx").on(t.userId)]);
+
+export const wallets = pgTable("wallets", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  balanceCents: integer("balance_cents").default(0).notNull(),
+  currency: text("currency").default("BRL").notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+}, (t) => [uniqueIndex("wallets_user_id_idx").on(t.userId)]);
+
+export const walletTransactions = pgTable("wallet_transactions", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  walletId: uuid("wallet_id").notNull().references(() => wallets.id, { onDelete: "cascade" }),
+  type: transactionTypeEnum("type").notNull(),
+  amountCents: integer("amount_cents").notNull(),
+  description: text("description").notNull(),
+  tripId: uuid("trip_id"),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+}, (t) => [index("wallet_transactions_wallet_id_idx").on(t.walletId)]);
+
+export const trips = pgTable("trips", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  status: tripStatusEnum("status").default("requested").notNull(),
+  originAddress: text("origin_address").notNull(),
+  originLat: numeric("origin_lat", { precision: 10, scale: 7 }).notNull(),
+  originLng: numeric("origin_lng", { precision: 10, scale: 7 }).notNull(),
+  destinationAddress: text("destination_address").notNull(),
+  destinationLat: numeric("destination_lat", { precision: 10, scale: 7 }).notNull(),
+  destinationLng: numeric("destination_lng", { precision: 10, scale: 7 }).notNull(),
+  category: text("category").notNull().default("ultra"),
+  distanceMeters: integer("distance_meters"),
+  durationSeconds: integer("duration_seconds"),
+  priceCents: integer("price_cents"),
+  currency: text("currency").default("BRL").notNull(),
+  paymentMethodId: uuid("payment_method_id").references(() => paymentMethods.id),
+  driverName: text("driver_name"),
+  driverVehicle: text("driver_vehicle"),
+  driverPlate: text("driver_plate"),
+  routePolyline: text("route_polyline"),
+  isDemo: boolean("is_demo").default(false).notNull(),
+  metadata: jsonb("metadata"),
+  requestedAt: timestamp("requested_at", { withTimezone: true }).defaultNow().notNull(),
+  completedAt: timestamp("completed_at", { withTimezone: true }),
+  cancelledAt: timestamp("cancelled_at", { withTimezone: true }),
+}, (t) => [index("trips_user_id_idx").on(t.userId), index("trips_status_idx").on(t.status)]);
+
+export const tripStatusHistory = pgTable("trip_status_history", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  tripId: uuid("trip_id").notNull().references(() => trips.id, { onDelete: "cascade" }),
+  status: tripStatusEnum("status").notNull(),
+  note: text("note"),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+}, (t) => [index("trip_status_history_trip_id_idx").on(t.tripId)]);
+
+export const usersRelations = relations(users, ({ one, many }) => ({
+  profile: one(profiles, { fields: [users.id], references: [profiles.userId] }),
+  wallet: one(wallets, { fields: [users.id], references: [wallets.userId] }),
+  trips: many(trips),
+  paymentMethods: many(paymentMethods),
+  savedPlaces: many(savedPlaces),
+}));
+export const tripsRelations = relations(trips, ({ one, many }) => ({
+  user: one(users, { fields: [trips.userId], references: [users.id] }),
+  statusHistory: many(tripStatusHistory),
+}));
+export const walletsRelations = relations(wallets, ({ one, many }) => ({
+  user: one(users, { fields: [wallets.userId], references: [users.id] }),
+  transactions: many(walletTransactions),
+}));
+export const walletTransactionsRelations = relations(walletTransactions, ({ one }) => ({
+  wallet: one(wallets, { fields: [walletTransactions.walletId], references: [wallets.id] }),
+}));

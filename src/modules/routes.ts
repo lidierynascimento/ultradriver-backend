@@ -1,0 +1,19 @@
+﻿import type { FastifyInstance } from "fastify";
+import { dbConfigured } from "../db/index.js";
+import { registerMeRoutes } from "./users/routes.js";
+import { registerTripsRoutes } from "./trips/routes.js";
+import { registerWalletRoutes } from "./wallets/routes.js";
+import { registerSavedPlacesRoutes } from "./saved-places/routes.js";
+import { registerMapsRoutes } from "./maps/routes.js";
+import { registerPaymentsRoutes } from "./payments/routes.js";
+
+export async function registerRoutes(app: FastifyInstance) {
+  app.get("/health", async () => ({ ok: true, service: "ultradriver-api", db: dbConfigured }));
+
+  await app.register(registerMeRoutes);
+  await app.register(registerTripsRoutes);
+  await app.register(registerWalletRoutes);
+  await app.register(registerSavedPlacesRoutes);
+  await app.register(registerMapsRoutes);
+  await app.register(registerPaymentsRoutes);
+}
