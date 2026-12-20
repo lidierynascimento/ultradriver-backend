@@ -1,4 +1,4 @@
-﻿{
+{
   "name": "ultradriver-backend",
   "version": "1.0.0",
   "private": true,
@@ -12,7 +12,8 @@
     "db:push": "drizzle-kit push",
     "lint": "tsc --noEmit",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "db:migrate:runtime": "node scripts/migrate.mjs"
   },
   "dependencies": {
     "@clerk/backend": "^1.25.0",

@@ -1,4 +1,4 @@
-﻿import { pgTable, text, timestamp, uuid, integer, numeric, boolean, pgEnum, jsonb, index, uniqueIndex } from "drizzle-orm/pg-core";
+import { pgTable, text, timestamp, uuid, integer, numeric, boolean, pgEnum, jsonb, index, uniqueIndex } from "drizzle-orm/pg-core";
 import { relations } from "drizzle-orm";
 
 export const tripStatusEnum = pgEnum("trip_status", [
@@ -33,6 +33,22 @@ export const profiles = pgTable("profiles", {
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
 }, (t) => [uniqueIndex("profiles_user_id_idx").on(t.userId)]);
+
+export const driverApprovalEnum = pgEnum("driver_approval", ["pending", "approved", "rejected", "suspended"]);
+
+export const passengerProfiles = pgTable("passenger_profiles", {
+  userId: uuid("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+export const driverProfiles = pgTable("driver_profiles", {
+  userId: uuid("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
+  approval: driverApprovalEnum("approval").default("pending").notNull(),
+  vehicleModel: text("vehicle_model"),
+  vehiclePlate: text("vehicle_plate"),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+});
 
 export const savedPlaces = pgTable("saved_places", {
   id: uuid("id").defaultRandom().primaryKey(),

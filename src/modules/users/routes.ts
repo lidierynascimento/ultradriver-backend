@@ -66,7 +66,7 @@ export async function registerMeRoutes(app: FastifyInstance) {
     const parsed = schema.safeParse(request.body);
     if (!parsed.success) return reply.status(400).send({ error: "Dados inválidos", details: parsed.error.flatten() });
     const { fullName, phone, acceptedTerms, acceptedPrivacy, email } = parsed.data;
-    if (email) await db.update(users).set({ email, updatedAt: new Date() }).where(eq(users.id, auth.userId));
+    // Email é sincronizado com a identidade verificada do Clerk em /me/passenger ou /me/driver.
     const existing = await db.query.profiles.findFirst({ where: eq(profiles.userId, auth.userId) });
     const now = new Date();
     if (!existing) {

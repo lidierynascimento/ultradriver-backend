@@ -85,3 +85,40 @@ npm test            # vitest
 ## Notas
 - Demonstração de progressão de viagem disponível apenas fora de produção (`/trips/:id/demo-advance`).
 - Pagamentos reais não implementados; estrutura preparada.
+
+## Passageiros e motoristas
+
+O ID do Clerk identifica uma única conta em `users`. O perfil geral fica em
+`profiles`, com papéis independentes em `passenger_profiles` e
+`driver_profiles`. Uma pessoa pode ter os dois papéis.
+
+- `POST /me/passenger` registra o passageiro autenticado.
+- `POST /me/driver` registra o motorista autenticado com aprovação `pending`.
+- `GET /me/roles` consulta os papéis e a aprovação.
+- E-mail verificado e nome são sincronizados com o Clerk. A aprovação exige revisão administrativa.
+
+A migration 0001 cria os perfis e associa como passageiros os usuários que já possuem viagens. Outros perfis são criados no acesso aos apps.
+
+## Aplicar migrations no Neon
+
+Faça backup ou crie uma branch do Neon para testar. Verifique o histórico em
+`drizzle.__drizzle_migrations` e a existência das tabelas antes de aplicar.
+Se as tabelas antigas foram criadas manualmente sem histórico Drizzle, faça a
+reconciliação do histórico antes de executar a migration.
+
+Com `DATABASE_URL` configurada no ambiente seguro do backend, execute uma única
+vez, sem instâncias concorrentes
+
+```bash
+npm run db:migrate:runtime
+```
+
+A imagem Docker inclui o script e as migrations. Execute o comando em um
+container de tarefa com a mesma variável do serviço. Em desenvolvimento também
+é possível usar `npm run db:migrate` após `npm ci`. O deploy da API não executa
+migrations automaticamente. Revise o SQL e valide a conexão antes do deploy da
+nova API. Se uma migration falhar parcialmente, confira o estado do banco antes
+de repetir.
+
+A aprovação de motorista deve ser feita após análise por um administrador.
+Não há endpoint público de aprovação nesta versão.
