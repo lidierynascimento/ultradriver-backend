@@ -48,16 +48,24 @@ export async function registerMapsRoutes(app: FastifyInstance) {
         origin: { location: { latLng: { latitude: origin.lat, longitude: origin.lng } } },
         destination: { location: { latLng: { latitude: destination.lat, longitude: destination.lng } } },
         travelMode: "DRIVE",
+        computeAlternativeRoutes: true,
         routingPreference: "TRAFFIC_AWARE",
       }),
     });
     if (!r.ok) return reply.status(502).send({ error: "Falha ao calcular rota" });
     const data: any = await r.json();
-    const route = data.routes?.[0];
-    const distanceMeters = route?.distanceMeters ?? 0;
-    const durationSeconds = Number(String(route?.duration || "0s").replace("s", "")) || 0;
-    const priceCents = calculatePriceCents(distanceMeters, durationSeconds, category);
-    return reply.send({ distanceMeters, durationSeconds, priceCents, currency: "BRL", polyline: route?.polyline?.encodedPolyline ?? null });
+    const categoryIds = ["ultra", "confort", "premium", "mulher", "pet", "moto", "entregas"];
+    const routes = (data.routes || []).map((route: { distanceMeters?: number; duration?: string; polyline?: { encodedPolyline?: string } }) => {
+      const distanceMeters = route.distanceMeters ?? 0;
+      const durationSeconds = Number(String(route.duration || "0s").replace("s", "")) || 0;
+      const prices = Object.fromEntries(categoryIds.map(id => [id, calculatePriceCents(distanceMeters, durationSeconds, id)]));
+      return {
+        distanceMeters, durationSeconds, priceCents: calculatePriceCents(distanceMeters, durationSeconds, category),
+        currency: "BRL", polyline: route.polyline?.encodedPolyline ?? null, prices,
+      };
+    });
+    if (!routes.length) return reply.status(502).send({ error: "Nenhuma rota disponível" });
+    return reply.send({ ...routes[0], alternatives: routes });
   });
 
   app.post("/maps/route", { preHandler: requireAuth }, async (request, reply) => {
