@@ -11,7 +11,14 @@ export async function buildApp() {
     },
   });
 
-  await app.register(cors, { origin: process.env.CORS_ORIGIN || true, credentials: true });
+  // Accept a comma-separated allowlist for the site and admin panel.
+  const configuredOrigins = (process.env.CORS_ORIGIN ?? "").split(",")
+    .map(origin => origin.trim().replace(/\/$/, ""))
+    .filter(Boolean);
+  await app.register(cors, {
+    origin: configuredOrigins.length ? configuredOrigins : process.env.NODE_ENV !== "production",
+    credentials: true,
+  });
   await app.register(rateLimit, { max: 100, timeWindow: "1 minute" });
 
   app.setErrorHandler((error: unknown, request, reply) => {
