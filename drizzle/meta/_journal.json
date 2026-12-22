@@ -15,6 +15,13 @@
       "when": 1797788642973,
       "tag": "0001_curvy_thunderbolt_ross",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797968797197,
+      "tag": "0002_normal_rafael_vega",
+      "breakpoints": true
     }
   ]
 }

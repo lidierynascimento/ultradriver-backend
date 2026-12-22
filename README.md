@@ -122,3 +122,22 @@ de repetir.
 
 A aprovação de motorista deve ser feita após análise por um administrador.
 Não há endpoint público de aprovação nesta versão.
+
+### Papéis e permissões
+
+As migrations criam `roles`, `permissions`, `role_permissions` e `user_roles`.
+Os papéis iniciais são `admin`, `driver` e `passenger`. O cadastro dos apps
+atribui apenas passageiro ou motorista. A permissão de aceitar corridas exige
+aprovação do motorista. `GET /me/permissions` retorna os acessos efetivos.
+A criação de viagens exige `passenger:request_trip`.
+
+Administradores devem ser atribuídos por um operador autorizado diretamente
+no banco, usando o ID interno do usuário. Não exponha essa atribuição ao app.
+As permissões administrativas estão cadastradas para uso em futuras rotas
+protegidas por `requirePermission`.
+
+Após conferir a conexão de destino e criar um ponto de recuperação, execute
+`npm run db:migrate:runtime` no ambiente de cada banco. No EasyPanel, execute
+com a `DATABASE_URL` de produção. O deploy do código sozinho não aplica migrations.
+Se o histórico de migrations divergir do esquema existente, reconcilie-o antes
+de executar em produção.

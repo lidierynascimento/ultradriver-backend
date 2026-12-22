@@ -4,6 +4,7 @@ import { db } from "../../db/index.js";
 import { trips, tripStatusHistory } from "../../db/schema/index.js";
 import { eq, and, desc, lt } from "drizzle-orm";
 import { requireAuth, getAuthUser } from "../../middleware/auth.js";
+import { requirePermission } from "../../middleware/permissions.js";
 import { calculatePriceCents, canTransition } from "./service.js";
 
 const createTripSchema = z.object({
@@ -43,7 +44,7 @@ export async function registerTripsRoutes(app: FastifyInstance) {
     return reply.send({ ...trip, statusHistory: history });
   });
 
-  app.post("/trips", { preHandler: requireAuth }, async (request, reply) => {
+  app.post("/trips", { preHandler: [requireAuth, requirePermission("passenger:request_trip")] }, async (request, reply) => {
     const auth = getAuthUser(request);
     const parsed = createTripSchema.safeParse(request.body);
     if (!parsed.success) return reply.status(400).send({ error: "Dados inválidos", details: parsed.error.flatten() });
