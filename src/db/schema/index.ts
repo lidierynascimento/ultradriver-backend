@@ -143,3 +143,24 @@ export const walletsRelations = relations(wallets, ({ one, many }) => ({
 export const walletTransactionsRelations = relations(walletTransactions, ({ one }) => ({
   wallet: one(wallets, { fields: [walletTransactions.walletId], references: [wallets.id] }),
 }));
+
+export const roles = pgTable("roles", {
+  code: text("code").primaryKey(),
+  name: text("name").notNull(),
+});
+
+export const permissions = pgTable("permissions", {
+  code: text("code").primaryKey(),
+  description: text("description").notNull(),
+});
+
+export const rolePermissions = pgTable("role_permissions", {
+  roleCode: text("role_code").notNull().references(() => roles.code, { onDelete: "cascade" }),
+  permissionCode: text("permission_code").notNull().references(() => permissions.code, { onDelete: "cascade" }),
+}, (t) => [uniqueIndex("role_permissions_pk_idx").on(t.roleCode, t.permissionCode)]);
+
+export const userRoles = pgTable("user_roles", {
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  roleCode: text("role_code").notNull().references(() => roles.code, { onDelete: "cascade" }),
+  assignedAt: timestamp("assigned_at", { withTimezone: true }).defaultNow().notNull(),
+}, (t) => [uniqueIndex("user_roles_pk_idx").on(t.userId, t.roleCode)]);

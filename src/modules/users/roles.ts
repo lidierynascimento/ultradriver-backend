@@ -2,12 +2,17 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { eq } from "drizzle-orm";
 import { db } from "../../db/index.js";
-import { driverProfiles, passengerProfiles, profiles, users } from "../../db/schema/index.js";
+import { driverProfiles, passengerProfiles, profiles, users, userRoles } from "../../db/schema/index.js";
 import { clerkClient, getAuthUser, requireAuth } from "../../middleware/auth.js";
+
+import { getAccess } from "../../middleware/permissions.js";
 
 const registration = z.object({ fullName: z.string().trim().min(2).max(150).optional() });
 
 export async function registerRoleRoutes(app: FastifyInstance) {
+  app.get("/me/permissions", { preHandler: requireAuth }, async (request) => {
+    return getAccess(getAuthUser(request).userId);
+  });
   app.get("/me/roles", { preHandler: requireAuth }, async (request) => {
     const { userId } = getAuthUser(request);
     const [passenger, driver] = await Promise.all([
@@ -36,10 +41,12 @@ export async function registerRoleRoutes(app: FastifyInstance) {
       if (name) await db.update(profiles).set({ fullName: name, updatedAt: new Date() }).where(eq(profiles.userId, userId));
       if (role === "passenger") {
         await db.insert(passengerProfiles).values({ userId }).onConflictDoNothing();
+        await db.insert(userRoles).values({ userId, roleCode: "passenger" }).onConflictDoNothing();
         return { passenger: true };
       }
       // Approval is never accepted from a mobile client.
       await db.insert(driverProfiles).values({ userId }).onConflictDoNothing();
+      await db.insert(userRoles).values({ userId, roleCode: "driver" }).onConflictDoNothing();
       const driver = await db.query.driverProfiles.findFirst({ where: eq(driverProfiles.userId, userId) });
       return { driver: { approval: driver!.approval } };
     });
