@@ -185,3 +185,13 @@ export const driverAvailability = pgTable("driver_availability", {
   userId: uuid("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
   onlineUntil: timestamp("online_until", { withTimezone: true }).notNull(),
 });
+
+export const tripRatings = pgTable("trip_ratings", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  tripId: uuid("trip_id").notNull().references(() => trips.id, { onDelete: "cascade" }),
+  reviewerId: uuid("reviewer_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  recipientId: uuid("recipient_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  rating: integer("rating").notNull(),
+  comment: text("comment"),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+}, t => [uniqueIndex("trip_ratings_reviewer_idx").on(t.tripId, t.reviewerId)]);

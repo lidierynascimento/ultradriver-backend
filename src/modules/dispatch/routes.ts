@@ -25,12 +25,12 @@ export async function registerDispatchRoutes(app: FastifyInstance) {
     const { userId } = getAuthUser(request);
     const online = await queryRows(sql`SELECT 1 FROM driver_availability WHERE user_id = ${userId} AND online_until > now()`);
     if (!online.length) return { items: [], active: null };
-    const items = await queryRows(sql`SELECT id, status, category, origin_address AS "originAddress",
+    const items = await queryRows(sql`SELECT t.id, t.status, t.category, p.full_name AS "passengerName", p.avatar_url AS "passengerAvatar", origin_address AS "originAddress",
       destination_address AS "destinationAddress", origin_lat AS "originLat", origin_lng AS "originLng",
       destination_lat AS "destinationLat", destination_lng AS "destinationLng",
       distance_meters AS "distanceMeters", duration_seconds AS "durationSeconds", price_cents AS "priceCents"
-      FROM trips WHERE status = 'searching_driver' AND requested_at > now() - interval '5 minutes'
-      ORDER BY requested_at DESC LIMIT 20`);
+      FROM trips t LEFT JOIN profiles p ON p.user_id = t.user_id WHERE t.status = 'searching_driver' AND t.user_id <> ${userId} AND t.requested_at > now() - interval '5 minutes'
+      ORDER BY t.requested_at DESC LIMIT 20`);
     const active = await queryRows(sql`SELECT t.*, p.full_name AS "passengerName", p.avatar_url AS "passengerAvatar"
       FROM trips t LEFT JOIN profiles p ON p.user_id = t.user_id WHERE t.driver_user_id = ${userId}
       AND t.status IN ('driver_found','driver_en_route','in_progress') LIMIT 1`);

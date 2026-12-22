@@ -29,6 +29,13 @@
       "when": 1797970371433,
       "tag": "0003_clumsy_felicia_hardy",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1797973432687,
+      "tag": "0004_plain_giant_girl",
+      "breakpoints": true
     }
   ]
 }
