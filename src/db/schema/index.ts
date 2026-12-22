@@ -203,9 +203,10 @@ export const tripOffers = pgTable("trip_offers", {
   driverId: uuid("driver_id").notNull().references(() => users.id, { onDelete: "cascade" }),
   status: tripOfferStatus("status").default("pending").notNull(),
   expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  resolvedAt: timestamp("resolved_at", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 }, t => [
-  uniqueIndex("trip_offers_trip_driver_idx").on(t.tripId, t.driverId),
+  index("trip_offers_trip_driver_idx").on(t.tripId, t.driverId),
   uniqueIndex("trip_offers_pending_trip_idx").on(t.tripId).where(drizzleSql`${t.status} = 'pending'`),
   uniqueIndex("trip_offers_pending_driver_idx").on(t.driverId).where(drizzleSql`${t.status} = 'pending'`),
 ]);

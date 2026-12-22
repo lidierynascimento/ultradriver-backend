@@ -96,15 +96,21 @@ export async function registerTripsRoutes(app: FastifyInstance) {
       if (!params.success || !body.success || (body.data.reason === "other" && !body.data.detail))
         return reply.status(400).send({ error: "Informe o motivo do cancelamento" });
       const { userId } = getAuthUser(request);
-      const owner = actor === "passenger" ? sql`user_id = ${userId}` : sql`driver_user_id = ${userId}`;
-      const rows = await queryRows(sql`UPDATE trips SET status = 'cancelled', cancelled_at = now(),
-        metadata = coalesce(metadata, '{}'::jsonb) || jsonb_build_object(
-          'cancellation', jsonb_build_object('actor', ${actor}::text, 'reason', ${body.data.reason}::text, 'detail', ${body.data.detail ?? ""}::text))
-        WHERE id = ${params.data.id} AND ${owner}
+      // Neon HTTP parameters cannot contain SQL fragments. Keep the ownership
+      // predicate inside the statement and write the history atomically.
+      const rows = await queryRows(sql`WITH cancelled AS (
+        UPDATE trips SET status = 'cancelled', cancelled_at = now(),
+          metadata = coalesce(metadata, '{}'::jsonb) || jsonb_build_object(
+            'cancellation', jsonb_build_object('actor', ${actor}::text, 'reason', ${body.data.reason}::text, 'detail', ${body.data.detail ?? ""}::text))
+        WHERE id = ${params.data.id}
+          AND ((${actor}::text = 'passenger' AND user_id = ${userId})
+            OR (${actor}::text = 'driver' AND driver_user_id = ${userId}))
           AND status IN ('requested','searching_driver','driver_found','driver_en_route','in_progress')
-        RETURNING id`);
+        RETURNING id
+      ) INSERT INTO trip_status_history (trip_id, status, note)
+        SELECT id, 'cancelled', ${actor + ": " + body.data.reason}::text FROM cancelled
+        RETURNING trip_id`);
       if (!rows.length) return reply.status(409).send({ error: "Corrida indisponível para cancelamento" });
-      await db.insert(tripStatusHistory).values({ tripId: params.data.id, status: "cancelled", note: actor + ": " + body.data.reason });
       return db.query.trips.findFirst({ where: eq(trips.id, params.data.id) });
     });
   }

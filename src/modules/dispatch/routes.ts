@@ -17,7 +17,7 @@ export async function registerDispatchRoutes(app: FastifyInstance) {
         VALUES (${userId}, now() + interval '45 seconds')
         ON CONFLICT (user_id) DO UPDATE SET online_until = excluded.online_until`);
     } else {
-      await queryRows(sql`UPDATE trip_offers SET status = 'expired' WHERE driver_id = ${userId} AND status = 'pending'`);
+      await queryRows(sql`UPDATE trip_offers SET status = 'expired', resolved_at = now() WHERE driver_id = ${userId} AND status = 'pending'`);
       await queryRows(sql`DELETE FROM driver_availability WHERE user_id = ${userId}`);
     }
     return { online: parsed.data.online };
@@ -27,7 +27,7 @@ export async function registerDispatchRoutes(app: FastifyInstance) {
     const online = await queryRows(sql`SELECT 1 FROM driver_availability WHERE user_id = ${userId} AND online_until > now()`);
     if (!online.length) return { items: [], active: null };
     // Release timed-out offers before allocating another one.
-    await queryRows(sql`UPDATE trip_offers o SET status = 'expired' FROM trips t
+    await queryRows(sql`UPDATE trip_offers o SET status = 'expired', resolved_at = now() FROM trips t
       WHERE o.trip_id = t.id AND o.status = 'pending'
         AND (o.expires_at <= now() OR t.status <> 'searching_driver')`);
     // Lock the trip while allocating. Partial unique indexes also protect against
@@ -36,7 +36,8 @@ export async function registerDispatchRoutes(app: FastifyInstance) {
       SELECT t.id FROM trips t
       WHERE t.status = 'searching_driver' AND t.user_id <> ${userId}
         AND t.requested_at > now() - interval '5 minutes'
-        AND NOT EXISTS (SELECT 1 FROM trip_offers o WHERE o.trip_id = t.id AND o.driver_id = ${userId})
+        AND NOT EXISTS (SELECT 1 FROM trip_offers o WHERE o.trip_id = t.id AND o.driver_id = ${userId}
+          AND (o.status = 'pending' OR coalesce(o.resolved_at, o.expires_at) > now() - interval '60 seconds'))
         AND NOT EXISTS (SELECT 1 FROM trip_offers o WHERE o.trip_id = t.id AND o.status = 'pending')
         AND NOT EXISTS (SELECT 1 FROM trip_offers o WHERE o.driver_id = ${userId} AND o.status = 'pending')
         AND NOT EXISTS (SELECT 1 FROM trips a WHERE a.driver_user_id = ${userId}
@@ -62,7 +63,7 @@ export async function registerDispatchRoutes(app: FastifyInstance) {
     const parsed = z.object({ id: z.string().uuid() }).safeParse(request.params);
     if (!parsed.success) return reply.status(400).send({ error: "ID inválido" });
     const { userId } = getAuthUser(request);
-    const rows = await queryRows(sql`UPDATE trip_offers SET status = 'rejected'
+    const rows = await queryRows(sql`UPDATE trip_offers SET status = 'rejected', resolved_at = now()
       WHERE trip_id = ${parsed.data.id} AND driver_id = ${userId}
         AND status = 'pending' AND expires_at > now() RETURNING id`);
     if (!rows.length) return reply.status(409).send({ error: "Oferta expirada ou indisponível" });
@@ -75,7 +76,7 @@ export async function registerDispatchRoutes(app: FastifyInstance) {
     // The unique partial index prevents one driver accepting two active trips.
     try {
       const rows = await queryRows(sql`WITH accepted AS (
-        UPDATE trip_offers SET status = 'accepted'
+        UPDATE trip_offers SET status = 'accepted', resolved_at = now()
         WHERE trip_id = ${parsed.data.id} AND driver_id = ${userId}
           AND status = 'pending' AND expires_at > now() RETURNING trip_id
       ) UPDATE trips SET driver_user_id = ${userId}, status = 'driver_found',
