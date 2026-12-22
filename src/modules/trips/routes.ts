@@ -1,6 +1,6 @@
 ﻿import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { db } from "../../db/index.js";
+import { db, sql, queryRows } from "../../db/index.js";
 import { trips, tripStatusHistory } from "../../db/schema/index.js";
 import { eq, and, desc, lt } from "drizzle-orm";
 import { requireAuth, getAuthUser } from "../../middleware/auth.js";
@@ -45,31 +45,31 @@ export async function registerTripsRoutes(app: FastifyInstance) {
   });
 
   app.post("/trips", { preHandler: [requireAuth, requirePermission("passenger:request_trip")] }, async (request, reply) => {
-    const auth = getAuthUser(request);
-    const parsed = createTripSchema.safeParse(request.body);
-    if (!parsed.success) return reply.status(400).send({ error: "Dados inválidos", details: parsed.error.flatten() });
+    const { userId } = getAuthUser(request);
+    const parsed = z.object({
+      quoteId: z.string().uuid(),
+      originAddress: z.string().trim().min(3).max(500),
+      destinationAddress: z.string().trim().min(3).max(500),
+      paymentMethod: z.enum(["pix", "cash"]),
+    }).safeParse(request.body);
+    if (!parsed.success) return reply.status(400).send({ error: "Cotação e endereços obrigatórios" });
     const b = parsed.data;
-    // server calculates price; never trust client price
-    const priceCents = calculatePriceCents(b.distanceMeters ?? 5000, b.durationSeconds ?? 900, b.category);
-    const [trip] = await db.insert(trips).values({
-      userId: auth.userId,
-      status: "searching_driver",
-      originAddress: b.origin.address,
-      originLat: String(b.origin.lat),
-      originLng: String(b.origin.lng),
-      destinationAddress: b.destination.address,
-      destinationLat: String(b.destination.lat),
-      destinationLng: String(b.destination.lng),
-      category: b.category,
-      distanceMeters: b.distanceMeters ?? null,
-      durationSeconds: b.durationSeconds ?? null,
-      priceCents,
-      routePolyline: b.routePolyline ?? null,
-      paymentMethodId: b.paymentMethodId ?? null,
-      isDemo: process.env.NODE_ENV !== "production",
-    }).returning();
-    await db.insert(tripStatusHistory).values({ tripId: trip.id, status: "requested", note: "Viagem solicitada" });
-    await db.insert(tripStatusHistory).values({ tripId: trip.id, status: "searching_driver", note: "Buscando motorista" });
+    // Consume the quote and create the trip in one database statement.
+    const rows = await queryRows(sql`WITH quote AS (
+      UPDATE trip_quotes SET consumed_at = now()
+      WHERE id = ${b.quoteId} AND user_id = ${userId} AND consumed_at IS NULL AND expires_at > now()
+      RETURNING *
+    ) INSERT INTO trips
+      (user_id, status, origin_address, origin_lat, origin_lng, destination_address,
+       destination_lat, destination_lng, category, distance_meters, duration_seconds, price_cents, metadata)
+      SELECT user_id, 'searching_driver', ${b.originAddress}, origin_lat, origin_lng,
+        ${b.destinationAddress}, destination_lat, destination_lng, category, distance_meters,
+        duration_seconds, price_cents, jsonb_build_object('paymentMethod', ${b.paymentMethod}::text)
+      FROM quote RETURNING id`);
+    if (!rows.length) return reply.status(409).send({ error: "Cotação expirada ou já utilizada. Confirme a rota novamente." });
+    const id = String(rows[0].id);
+    await db.insert(tripStatusHistory).values({ tripId: id, status: "searching_driver", note: "Viagem solicitada" });
+    const trip = await db.query.trips.findFirst({ where: eq(trips.id, id) });
     return reply.status(201).send(trip);
   });
 
