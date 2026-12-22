@@ -21,6 +21,18 @@ export async function registerRoleRoutes(app: FastifyInstance) {
     ]);
     return { passenger: !!passenger, driver: driver ? { approval: driver.approval, vehicleModel: driver.vehicleModel, vehiclePlate: driver.vehiclePlate } : null };
   });
+  app.patch("/me/driver/vehicle", { preHandler: requireAuth }, async (request, reply) => {
+    const body = z.object({
+      vehicleModel: z.string().trim().min(2).max(100),
+      vehiclePlate: z.string().trim().toUpperCase().regex(/^[A-Z]{3}[0-9][A-Z0-9][0-9]{2}$/),
+    }).safeParse(request.body);
+    if (!body.success) return reply.status(400).send({ error: "Informe modelo e placa válidos" });
+    const { userId } = getAuthUser(request);
+    const [driver] = await db.update(driverProfiles).set({ ...body.data, updatedAt: new Date() })
+      .where(eq(driverProfiles.userId, userId)).returning();
+    if (!driver) return reply.status(404).send({ error: "Perfil de motorista não encontrado" });
+    return { vehicleModel: driver.vehicleModel, vehiclePlate: driver.vehiclePlate };
+  });
   for (const role of ["passenger", "driver"] as const) {
     app.post("/me/" + role, { preHandler: requireAuth }, async (request, reply) => {
       const parsed = registration.safeParse(request.body ?? {});
@@ -38,7 +50,11 @@ export async function registerRoleRoutes(app: FastifyInstance) {
       const email = primary?.verification?.status === "verified" ? primary.emailAddress : null;
       if (email) await db.update(users).set({ email, updatedAt: new Date() }).where(eq(users.id, userId));
       const name = [identity.firstName, identity.lastName].filter(Boolean).join(" ") || parsed.data.fullName;
-      if (name) await db.update(profiles).set({ fullName: name, updatedAt: new Date() }).where(eq(profiles.userId, userId));
+      await db.update(profiles).set({
+        ...(name ? { fullName: name } : {}),
+        ...(identity.imageUrl ? { avatarUrl: identity.imageUrl } : {}),
+        updatedAt: new Date(),
+      }).where(eq(profiles.userId, userId));
       if (role === "passenger") {
         await db.insert(passengerProfiles).values({ userId }).onConflictDoNothing();
         await db.insert(userRoles).values({ userId, roleCode: "passenger" }).onConflictDoNothing();

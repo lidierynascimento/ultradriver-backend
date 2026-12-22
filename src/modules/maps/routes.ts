@@ -50,7 +50,7 @@ export async function registerMapsRoutes(app: FastifyInstance) {
         origin: { location: { latLng: { latitude: origin.lat, longitude: origin.lng } } },
         destination: { location: { latLng: { latitude: destination.lat, longitude: destination.lng } } },
         travelMode: "DRIVE",
-        computeAlternativeRoutes: true,
+        computeAlternativeRoutes: false,
         routingPreference: "TRAFFIC_AWARE",
       }),
     });

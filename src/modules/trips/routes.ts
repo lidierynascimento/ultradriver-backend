@@ -1,7 +1,7 @@
 ﻿import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { db, sql, queryRows } from "../../db/index.js";
-import { trips, tripStatusHistory } from "../../db/schema/index.js";
+import { trips, tripStatusHistory, profiles, tripRatings } from "../../db/schema/index.js";
 import { eq, and, desc, lt } from "drizzle-orm";
 import { requireAuth, getAuthUser } from "../../middleware/auth.js";
 import { requirePermission } from "../../middleware/permissions.js";
@@ -41,7 +41,10 @@ export async function registerTripsRoutes(app: FastifyInstance) {
     const trip = await db.query.trips.findFirst({ where: and(eq(trips.id, id), eq(trips.userId, auth.userId)) });
     if (!trip) return reply.status(404).send({ error: "Viagem não encontrada" });
     const history = await db.query.tripStatusHistory.findMany({ where: eq(tripStatusHistory.tripId, id), orderBy: [desc(tripStatusHistory.createdAt)] });
-    return reply.send({ ...trip, statusHistory: history });
+    const driver = trip.driverUserId
+      ? await db.query.profiles.findFirst({ where: eq(profiles.userId, trip.driverUserId) })
+      : null;
+    return reply.send({ ...trip, driverAvatarUrl: driver?.avatarUrl ?? null, statusHistory: history });
   });
 
   app.post("/trips", { preHandler: [requireAuth, requirePermission("passenger:request_trip")] }, async (request, reply) => {
@@ -73,17 +76,44 @@ export async function registerTripsRoutes(app: FastifyInstance) {
     return reply.status(201).send(trip);
   });
 
-  app.post("/trips/:id/cancel", { preHandler: requireAuth }, async (request, reply) => {
-    const auth = getAuthUser(request);
-    const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
-    const trip = await db.query.trips.findFirst({ where: and(eq(trips.id, id), eq(trips.userId, auth.userId)) });
-    if (!trip) return reply.status(404).send({ error: "Viagem não encontrada" });
-    if (!canTransition(trip.status, "cancelled")) {
-      return reply.status(409).send({ error: "Não é possível cancelar esta viagem no status atual" });
-    }
-    const [updated] = await db.update(trips).set({ status: "cancelled", cancelledAt: new Date() }).where(eq(trips.id, id)).returning();
-    await db.insert(tripStatusHistory).values({ tripId: id, status: "cancelled", note: "Cancelada pelo passageiro" });
-    return reply.send(updated);
+  const cancellation = z.object({ reason: z.enum([
+    "changed_plans", "wrong_address", "long_wait", "passenger_absent", "vehicle_issue", "safety", "other"
+  ]), detail: z.string().trim().max(300).optional() });
+
+  for (const actor of ["passenger", "driver"] as const) {
+    const path = actor === "passenger" ? "/trips/:id/cancel" : "/driver/trips/:id/cancel";
+    app.post(path, { preHandler: requireAuth }, async (request, reply) => {
+      const params = z.object({ id: z.string().uuid() }).safeParse(request.params);
+      const body = cancellation.safeParse(request.body);
+      if (!params.success || !body.success || (body.data.reason === "other" && !body.data.detail))
+        return reply.status(400).send({ error: "Informe o motivo do cancelamento" });
+      const { userId } = getAuthUser(request);
+      const owner = actor === "passenger" ? sql`user_id = ${userId}` : sql`driver_user_id = ${userId}`;
+      const rows = await queryRows(sql`UPDATE trips SET status = 'cancelled', cancelled_at = now(),
+        metadata = coalesce(metadata, '{}'::jsonb) || jsonb_build_object(
+          'cancellation', jsonb_build_object('actor', ${actor}::text, 'reason', ${body.data.reason}::text, 'detail', ${body.data.detail ?? ""}::text))
+        WHERE id = ${params.data.id} AND ${owner}
+          AND status IN ('requested','searching_driver','driver_found','driver_en_route','in_progress')
+        RETURNING id`);
+      if (!rows.length) return reply.status(409).send({ error: "Corrida indisponível para cancelamento" });
+      await db.insert(tripStatusHistory).values({ tripId: params.data.id, status: "cancelled", note: actor + ": " + body.data.reason });
+      return db.query.trips.findFirst({ where: eq(trips.id, params.data.id) });
+    });
+  }
+
+  app.post("/trips/:id/rating", { preHandler: requireAuth }, async (request, reply) => {
+    const params = z.object({ id: z.string().uuid() }).safeParse(request.params);
+    const body = z.object({ rating: z.number().int().min(1).max(5), comment: z.string().trim().max(300).optional() }).safeParse(request.body);
+    if (!params.success || !body.success) return reply.status(400).send({ error: "Avaliação inválida" });
+    const { userId } = getAuthUser(request);
+    const trip = await db.query.trips.findFirst({ where: eq(trips.id, params.data.id) });
+    if (!trip || trip.status !== "completed" || !trip.driverUserId ||
+      (trip.userId !== userId && trip.driverUserId !== userId))
+      return reply.status(403).send({ error: "Avaliação indisponível" });
+    const recipientId = trip.userId === userId ? trip.driverUserId : trip.userId;
+    await db.insert(tripRatings).values({ tripId: trip.id, reviewerId: userId, recipientId,
+      rating: body.data.rating, comment: body.data.comment }).onConflictDoNothing();
+    return { ok: true };
   });
 
   // demo progression endpoint (development only) to simulate states
