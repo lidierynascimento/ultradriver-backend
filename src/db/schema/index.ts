@@ -1,5 +1,5 @@
 import { pgTable, text, timestamp, uuid, integer, numeric, boolean, pgEnum, jsonb, index, uniqueIndex } from "drizzle-orm/pg-core";
-import { relations } from "drizzle-orm";
+import { relations, sql as drizzleSql } from "drizzle-orm";
 
 export const tripStatusEnum = pgEnum("trip_status", [
   "requested",
@@ -195,3 +195,17 @@ export const tripRatings = pgTable("trip_ratings", {
   comment: text("comment"),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 }, t => [uniqueIndex("trip_ratings_reviewer_idx").on(t.tripId, t.reviewerId)]);
+
+export const tripOfferStatus = pgEnum("trip_offer_status", ["pending", "rejected", "expired", "accepted"]);
+export const tripOffers = pgTable("trip_offers", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  tripId: uuid("trip_id").notNull().references(() => trips.id, { onDelete: "cascade" }),
+  driverId: uuid("driver_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  status: tripOfferStatus("status").default("pending").notNull(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+}, t => [
+  uniqueIndex("trip_offers_trip_driver_idx").on(t.tripId, t.driverId),
+  uniqueIndex("trip_offers_pending_trip_idx").on(t.tripId).where(drizzleSql`${t.status} = 'pending'`),
+  uniqueIndex("trip_offers_pending_driver_idx").on(t.driverId).where(drizzleSql`${t.status} = 'pending'`),
+]);

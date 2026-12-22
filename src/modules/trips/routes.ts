@@ -38,6 +38,14 @@ export async function registerTripsRoutes(app: FastifyInstance) {
   app.get("/trips/:id", { preHandler: requireAuth }, async (request, reply) => {
     const auth = getAuthUser(request);
     const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
+    // End searches with no accepted offer after the search window.
+    await queryRows(sql`WITH expired AS (
+      UPDATE trips SET status = 'cancelled', cancelled_at = now(),
+        metadata = coalesce(metadata, '{}'::jsonb) || '{"cancellation":{"actor":"system","reason":"no_driver"}}'::jsonb
+      WHERE id = ${id} AND user_id = ${auth.userId} AND status = 'searching_driver'
+        AND requested_at <= now() - interval '5 minutes' RETURNING id
+    ) INSERT INTO trip_status_history (trip_id, status, note)
+      SELECT id, 'cancelled', 'Nenhum motorista disponível' FROM expired`);
     const trip = await db.query.trips.findFirst({ where: and(eq(trips.id, id), eq(trips.userId, auth.userId)) });
     if (!trip) return reply.status(404).send({ error: "Viagem não encontrada" });
     const history = await db.query.tripStatusHistory.findMany({ where: eq(tripStatusHistory.tripId, id), orderBy: [desc(tripStatusHistory.createdAt)] });

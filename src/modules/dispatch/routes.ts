@@ -17,6 +17,7 @@ export async function registerDispatchRoutes(app: FastifyInstance) {
         VALUES (${userId}, now() + interval '45 seconds')
         ON CONFLICT (user_id) DO UPDATE SET online_until = excluded.online_until`);
     } else {
+      await queryRows(sql`UPDATE trip_offers SET status = 'expired' WHERE driver_id = ${userId} AND status = 'pending'`);
       await queryRows(sql`DELETE FROM driver_availability WHERE user_id = ${userId}`);
     }
     return { online: parsed.data.online };
@@ -25,16 +26,47 @@ export async function registerDispatchRoutes(app: FastifyInstance) {
     const { userId } = getAuthUser(request);
     const online = await queryRows(sql`SELECT 1 FROM driver_availability WHERE user_id = ${userId} AND online_until > now()`);
     if (!online.length) return { items: [], active: null };
-    const items = await queryRows(sql`SELECT t.id, t.status, t.category, p.full_name AS "passengerName", p.avatar_url AS "passengerAvatar", origin_address AS "originAddress",
-      destination_address AS "destinationAddress", origin_lat AS "originLat", origin_lng AS "originLng",
-      destination_lat AS "destinationLat", destination_lng AS "destinationLng",
-      distance_meters AS "distanceMeters", duration_seconds AS "durationSeconds", price_cents AS "priceCents"
-      FROM trips t LEFT JOIN profiles p ON p.user_id = t.user_id WHERE t.status = 'searching_driver' AND t.user_id <> ${userId} AND t.requested_at > now() - interval '5 minutes'
-      ORDER BY t.requested_at DESC LIMIT 20`);
+    // Release timed-out offers before allocating another one.
+    await queryRows(sql`UPDATE trip_offers o SET status = 'expired' FROM trips t
+      WHERE o.trip_id = t.id AND o.status = 'pending'
+        AND (o.expires_at <= now() OR t.status <> 'searching_driver')`);
+    // Lock the trip while allocating. Partial unique indexes also protect against
+    // concurrent requests for the same trip or the same driver.
+    await queryRows(sql`WITH candidate AS (
+      SELECT t.id FROM trips t
+      WHERE t.status = 'searching_driver' AND t.user_id <> ${userId}
+        AND t.requested_at > now() - interval '5 minutes'
+        AND NOT EXISTS (SELECT 1 FROM trip_offers o WHERE o.trip_id = t.id AND o.driver_id = ${userId})
+        AND NOT EXISTS (SELECT 1 FROM trip_offers o WHERE o.trip_id = t.id AND o.status = 'pending')
+        AND NOT EXISTS (SELECT 1 FROM trip_offers o WHERE o.driver_id = ${userId} AND o.status = 'pending')
+        AND NOT EXISTS (SELECT 1 FROM trips a WHERE a.driver_user_id = ${userId}
+          AND a.status IN ('driver_found','driver_en_route','in_progress'))
+        AND EXISTS (SELECT 1 FROM driver_availability d WHERE d.user_id = ${userId} AND d.online_until > now())
+      ORDER BY t.requested_at LIMIT 1 FOR UPDATE OF t SKIP LOCKED
+    ) INSERT INTO trip_offers (trip_id, driver_id, expires_at)
+      SELECT id, ${userId}, now() + interval '30 seconds' FROM candidate
+      ON CONFLICT DO NOTHING`);
+    const items = await queryRows(sql`SELECT t.id, t.status, t.category, p.full_name AS "passengerName", p.avatar_url AS "passengerAvatar",
+      origin_address AS "originAddress", destination_address AS "destinationAddress", origin_lat AS "originLat", origin_lng AS "originLng",
+      destination_lat AS "destinationLat", destination_lng AS "destinationLng", distance_meters AS "distanceMeters",
+      duration_seconds AS "durationSeconds", price_cents AS "priceCents", o.expires_at AS "offerExpiresAt"
+      FROM trip_offers o JOIN trips t ON t.id = o.trip_id LEFT JOIN profiles p ON p.user_id = t.user_id
+      WHERE o.driver_id = ${userId} AND o.status = 'pending' AND o.expires_at > now()
+        AND t.status = 'searching_driver' ORDER BY t.requested_at`);
     const active = await queryRows(sql`SELECT t.*, p.full_name AS "passengerName", p.avatar_url AS "passengerAvatar"
       FROM trips t LEFT JOIN profiles p ON p.user_id = t.user_id WHERE t.driver_user_id = ${userId}
       AND t.status IN ('driver_found','driver_en_route','in_progress') LIMIT 1`);
     return { items, active: active[0] ?? null };
+  });
+  app.post("/driver/trips/:id/reject", { preHandler: approved }, async (request, reply) => {
+    const parsed = z.object({ id: z.string().uuid() }).safeParse(request.params);
+    if (!parsed.success) return reply.status(400).send({ error: "ID inválido" });
+    const { userId } = getAuthUser(request);
+    const rows = await queryRows(sql`UPDATE trip_offers SET status = 'rejected'
+      WHERE trip_id = ${parsed.data.id} AND driver_id = ${userId}
+        AND status = 'pending' AND expires_at > now() RETURNING id`);
+    if (!rows.length) return reply.status(409).send({ error: "Oferta expirada ou indisponível" });
+    return { ok: true };
   });
   app.post("/driver/trips/:id/accept", { preHandler: approved }, async (request, reply) => {
     const parsed = z.object({ id: z.string().uuid() }).safeParse(request.params);
@@ -42,11 +74,15 @@ export async function registerDispatchRoutes(app: FastifyInstance) {
     const { userId } = getAuthUser(request);
     // The unique partial index prevents one driver accepting two active trips.
     try {
-      const rows = await queryRows(sql`UPDATE trips SET driver_user_id = ${userId}, status = 'driver_found',
+      const rows = await queryRows(sql`WITH accepted AS (
+        UPDATE trip_offers SET status = 'accepted'
+        WHERE trip_id = ${parsed.data.id} AND driver_id = ${userId}
+          AND status = 'pending' AND expires_at > now() RETURNING trip_id
+      ) UPDATE trips SET driver_user_id = ${userId}, status = 'driver_found',
         driver_name = (SELECT full_name FROM profiles WHERE user_id = ${userId}),
         driver_vehicle = (SELECT vehicle_model FROM driver_profiles WHERE user_id = ${userId}),
         driver_plate = (SELECT vehicle_plate FROM driver_profiles WHERE user_id = ${userId})
-        WHERE id = ${parsed.data.id} AND user_id <> ${userId} AND status = 'searching_driver'
+        WHERE id = ${parsed.data.id} AND id IN (SELECT trip_id FROM accepted) AND user_id <> ${userId} AND status = 'searching_driver'
           AND requested_at > now() - interval '5 minutes'
           AND EXISTS (SELECT 1 FROM driver_availability WHERE user_id = ${userId} AND online_until > now())
         RETURNING id`);
