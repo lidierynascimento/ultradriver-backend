@@ -1,6 +1,8 @@
 ﻿import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { requireAuth } from "../../middleware/auth.js";
+import { getAuthUser, requireAuth } from "../../middleware/auth.js";
+import { db } from "../../db/index.js";
+import { tripQuotes } from "../../db/schema/index.js";
 import { calculatePriceCents } from "../trips/service.js";
 
 const GOOGLE_KEY = process.env.GOOGLE_MAPS_API_KEY;
@@ -54,8 +56,8 @@ export async function registerMapsRoutes(app: FastifyInstance) {
     });
     if (!r.ok) return reply.status(502).send({ error: "Falha ao calcular rota" });
     const data: any = await r.json();
-    const categoryIds = ["ultra", "confort", "premium", "mulher", "pet", "moto", "entregas"];
-    const routes = (data.routes || []).map((route: { distanceMeters?: number; duration?: string; polyline?: { encodedPolyline?: string } }) => {
+    const categoryIds = ["ultra", "premium", "mulher", "pet", "moto", "entregas"];
+    const routes: { distanceMeters: number; durationSeconds: number; priceCents: number; currency: string; polyline: string | null; prices: Record<string, number> }[] = (data.routes || []).map((route: { distanceMeters?: number; duration?: string; polyline?: { encodedPolyline?: string } }) => {
       const distanceMeters = route.distanceMeters ?? 0;
       const durationSeconds = Number(String(route.duration || "0s").replace("s", "")) || 0;
       const prices = Object.fromEntries(categoryIds.map(id => [id, calculatePriceCents(distanceMeters, durationSeconds, id)]));
@@ -65,7 +67,28 @@ export async function registerMapsRoutes(app: FastifyInstance) {
       };
     });
     if (!routes.length) return reply.status(502).send({ error: "Nenhuma rota disponível" });
-    return reply.send({ ...routes[0], alternatives: routes });
+    const { userId } = getAuthUser(request);
+    const expiresAt = new Date(Date.now() + 120_000);
+    const rows = routes.flatMap((route, index) => categoryIds.map(category => ({
+      userId, originLat: String(origin.lat), originLng: String(origin.lng),
+      destinationLat: String(destination.lat), destinationLng: String(destination.lng),
+      category, distanceMeters: route.distanceMeters, durationSeconds: Math.round(route.durationSeconds),
+      priceCents: route.prices[category], expiresAt, index,
+    })));
+    if (rows.some(r => r.distanceMeters <= 0 || r.durationSeconds <= 0)) return reply.status(502).send({ error: "Rota inválida" });
+    const saved = await db.insert(tripQuotes).values(rows.map(({ index, ...row }) => row)).returning({
+      id: tripQuotes.id, category: tripQuotes.category, distanceMeters: tripQuotes.distanceMeters,
+      durationSeconds: tripQuotes.durationSeconds, priceCents: tripQuotes.priceCents,
+    });
+    const options = routes.map((route, i) => ({
+      ...route, expiresAt: expiresAt.toISOString(),
+      quoteIds: Object.fromEntries(categoryIds.map(category => {
+        const row = saved.find(q => q.category === category && q.distanceMeters === route.distanceMeters &&
+          q.durationSeconds === Math.round(route.durationSeconds));
+        return [category, row?.id];
+      })),
+    }));
+    return reply.send({ ...options[0], alternatives: options });
   });
 
   app.post("/maps/route", { preHandler: requireAuth }, async (request, reply) => {

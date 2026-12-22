@@ -1,3 +1,4 @@
+import { registerDispatchRoutes } from "./dispatch/routes.js";
 import { registerRoleRoutes } from "./users/roles.js";
 import type { FastifyInstance } from "fastify";
 import { dbConfigured } from "../db/index.js";
@@ -13,6 +14,7 @@ export async function registerRoutes(app: FastifyInstance) {
 
   await app.register(registerMeRoutes);
   await app.register(registerRoleRoutes);
+  await app.register(registerDispatchRoutes);
   await app.register(registerTripsRoutes);
   await app.register(registerWalletRoutes);
   await app.register(registerSavedPlacesRoutes);

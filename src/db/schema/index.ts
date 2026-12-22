@@ -106,6 +106,7 @@ export const trips = pgTable("trips", {
   priceCents: integer("price_cents"),
   currency: text("currency").default("BRL").notNull(),
   paymentMethodId: uuid("payment_method_id").references(() => paymentMethods.id),
+  driverUserId: uuid("driver_user_id").references(() => users.id),
   driverName: text("driver_name"),
   driverVehicle: text("driver_vehicle"),
   driverPlate: text("driver_plate"),
@@ -164,3 +165,23 @@ export const userRoles = pgTable("user_roles", {
   roleCode: text("role_code").notNull().references(() => roles.code, { onDelete: "cascade" }),
   assignedAt: timestamp("assigned_at", { withTimezone: true }).defaultNow().notNull(),
 }, (t) => [uniqueIndex("user_roles_pk_idx").on(t.userId, t.roleCode)]);
+
+export const tripQuotes = pgTable("trip_quotes", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  originLat: numeric("origin_lat", { precision: 10, scale: 7 }).notNull(),
+  originLng: numeric("origin_lng", { precision: 10, scale: 7 }).notNull(),
+  destinationLat: numeric("destination_lat", { precision: 10, scale: 7 }).notNull(),
+  destinationLng: numeric("destination_lng", { precision: 10, scale: 7 }).notNull(),
+  category: text("category").notNull(),
+  distanceMeters: integer("distance_meters").notNull(),
+  durationSeconds: integer("duration_seconds").notNull(),
+  priceCents: integer("price_cents").notNull(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  consumedAt: timestamp("consumed_at", { withTimezone: true }),
+}, t => [index("trip_quotes_user_idx").on(t.userId)]);
+
+export const driverAvailability = pgTable("driver_availability", {
+  userId: uuid("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
+  onlineUntil: timestamp("online_until", { withTimezone: true }).notNull(),
+});
