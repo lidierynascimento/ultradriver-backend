@@ -141,3 +141,13 @@ Após conferir a conexão de destino e criar um ponto de recuperação, execute
 com a `DATABASE_URL` de produção. O deploy do código sozinho não aplica migrations.
 Se o histórico de migrations divergir do esquema existente, reconcilie-o antes
 de executar em produção.
+
+## Provisionar administrador
+
+No backend, com CLERK_SECRET_KEY e DATABASE_URL da mesma instância de produção configuradas no ambiente:
+
+1. `npm run admin:provision -- invite admin@ultradriver.com.br` solicita um convite ao Clerk se a conta ainda não existir.
+2. O titular conclui o cadastro e verifica o e-mail no Clerk.
+3. `npm run admin:provision -- grant admin@ultradriver.com.br` atribui o papel admin no Neon à conta verificada.
+
+O comando é exclusivo do operador com acesso ao ambiente do backend. As migrations de papéis precisam estar aplicadas. Nenhuma senha deve ser colocada no repositório.

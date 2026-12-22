@@ -13,7 +13,8 @@
     "lint": "tsc --noEmit",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "db:migrate:runtime": "node scripts/migrate.mjs"
+    "db:migrate:runtime": "node scripts/migrate.mjs",
+    "admin:provision": "node scripts/provision-admin.mjs"
   },
   "dependencies": {
     "@clerk/backend": "^1.25.0",
