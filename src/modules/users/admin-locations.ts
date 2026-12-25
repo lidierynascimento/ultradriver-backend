@@ -6,8 +6,28 @@ import { cities, franchises, adminAudit } from "../../db/schema/index.js";
 import { authorizeAdmin } from "./admin-session.js";
 
 const citySchema = z.object({ name: z.string().trim().min(2).max(100), state: z.string().trim().toUpperCase().regex(/^[A-Z]{2}$/), confirmed: z.literal(true) });
+const optionalText = z.string().trim().max(200).optional().default("");
+const optionalEmail = z.union([z.literal(""), z.string().trim().email().max(254)]).optional().default("");
+const franchiseDetails = z.object({
+  legalName: optionalText, tradeName: optionalText, cnpj: z.string().trim().max(20).optional().default(""),
+  duns: z.string().trim().max(12).optional().default(""), stateRegistration: optionalText, municipalRegistration: optionalText,
+  responsibleName: optionalText, responsibleCpf: z.string().trim().max(14).optional().default(""),
+  responsibleRole: optionalText, responsiblePhone: optionalText, responsibleEmail: optionalEmail,
+  phone: optionalText, billingEmail: optionalEmail, billingContact: optionalText,
+  postalCode: optionalText, street: optionalText, number: optionalText, complement: optionalText, neighborhood: optionalText,
+  legalCity: optionalText, legalState: z.string().trim().max(2).optional().default(""),
+  googleAccountEmail: optionalEmail, googleDeveloperId: optionalText,
+  appleAccountEmail: optionalEmail, appleTeamId: optionalText,
+}).superRefine((d, ctx) => {
+  const cnpj = d.cnpj.replace(/[.\/ -]/g, "").toUpperCase();
+  const cpf = d.responsibleCpf.replace(/[. -]/g, "");
+  if (cnpj && !/^[A-Z0-9]{12}[0-9]{2}$/.test(cnpj)) ctx.addIssue({ code: "custom", path: ["cnpj"], message: "CNPJ inválido." });
+  if (cpf && !/^\d{11}$/.test(cpf)) ctx.addIssue({ code: "custom", path: ["responsibleCpf"], message: "CPF inválido." });
+  if (d.duns && !/^\d{9}$/.test(d.duns)) ctx.addIssue({ code: "custom", path: ["duns"], message: "DUNS deve ter 9 dígitos." });
+});
 const franchiseSchema = z.object({ name: z.string().trim().min(2).max(150), cityId: z.string().uuid(),
-  status: z.enum(["pending", "active", "suspended"]), contactEmail: z.string().email().max(254).nullable().optional(), confirmed: z.literal(true) });
+  status: z.enum(["pending", "active", "suspended"]), contactEmail: z.string().email().max(254).nullable().optional(),
+  details: franchiseDetails.optional(), confirmed: z.literal(true) });
 const confirm = z.object({ confirmed: z.literal(true) });
 const query = z.object({ search: z.string().trim().max(100).default(""), page: z.coerce.number().int().min(1).max(100000).default(1),
   limit: z.coerce.number().int().min(1).max(50).default(10) });
@@ -35,6 +55,16 @@ export async function registerAdminLocations(app: FastifyInstance) {
     }
     return reply.code(404).send({ error: "Tipo inválido." });
   });
+  app.get<{ Params: { id: string } }>("/admin/locations/franchises/:id", async (req, reply) => {
+    if (!await authorizeAdmin(req, reply)) return;
+    const id = z.string().uuid().safeParse(req.params.id);
+    if (!id.success) return reply.code(400).send({ error: "ID inválido." });
+    const [row] = await db.select({ franchise: franchises, city: cities.name, state: cities.state })
+      .from(franchises).innerJoin(cities, eq(cities.id, franchises.cityId))
+      .where(and(eq(franchises.id, id.data), isNull(franchises.archivedAt)));
+    if (!row) return reply.code(404).send({ error: "Franquia não encontrada." });
+    return { ...row.franchise, city: row.city, state: row.state };
+  });
   for (const kind of ["cities", "franchises"] as const) {
     const base = "/admin/locations/" + kind;
     app.post(base, async (req, reply) => {
@@ -47,7 +77,7 @@ export async function registerAdminLocations(app: FastifyInstance) {
       const b = franchiseSchema.safeParse(req.body); if (!b.success) return reply.code(400).send({ error: "Franquia inválida." });
       const [city] = await db.select().from(cities).where(and(eq(cities.id, b.data.cityId), isNull(cities.archivedAt)));
       if (!city) return reply.code(404).send({ error: "Cidade não encontrada." });
-      const [row] = await db.insert(franchises).values({ name: b.data.name, cityId: b.data.cityId, status: b.data.status, contactEmail: b.data.contactEmail }).returning();
+      const [row] = await db.insert(franchises).values({ name: b.data.name, cityId: b.data.cityId, status: b.data.status, contactEmail: b.data.contactEmail, details: b.data.details }).returning();
       await db.insert(adminAudit).values({ actorId: admin.id, targetId: row.id, action: "franchise.create" }); return reply.code(201).send(row);
     });
     app.patch<{ Params: { id: string } }>(base + "/:id", async (req, reply) => {
@@ -61,7 +91,7 @@ export async function registerAdminLocations(app: FastifyInstance) {
         const b = franchiseSchema.safeParse(req.body); if (!b.success) return reply.code(400).send({ error: "Franquia inválida." });
         const [city] = await db.select().from(cities).where(and(eq(cities.id, b.data.cityId), isNull(cities.archivedAt)));
         if (!city) return reply.code(404).send({ error: "Cidade não encontrada." });
-        await db.update(franchises).set({ name: b.data.name, cityId: b.data.cityId, status: b.data.status, contactEmail: b.data.contactEmail })
+        await db.update(franchises).set({ name: b.data.name, cityId: b.data.cityId, status: b.data.status, contactEmail: b.data.contactEmail, details: b.data.details })
           .where(and(eq(franchises.id, id.data), isNull(franchises.archivedAt)));
       }
       await db.insert(adminAudit).values({ actorId: admin.id, targetId: id.data, action: kind + ".update" }); return { ok: true };

@@ -1,0 +1,1 @@
+ALTER TABLE "franchises" ADD COLUMN "details" jsonb;

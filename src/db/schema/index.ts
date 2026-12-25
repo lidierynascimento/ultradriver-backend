@@ -257,6 +257,7 @@ export const franchises = pgTable("franchises", {
   id: uuid("id").defaultRandom().primaryKey(), name: text("name").notNull(),
   cityId: uuid("city_id").notNull().references(() => cities.id),
   status: text("status").default("pending").notNull(), contactEmail: text("contact_email"),
+  details: jsonb("details").$type<Record<string, string>>(),
   archivedAt: timestamp("archived_at", { withTimezone: true }),
 });
 
