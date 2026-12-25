@@ -268,3 +268,14 @@ export const driverKycEvents = pgTable("driver_kyc_events", {
   action: text("action").notNull(), reason: text("reason").notNull(),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 }, t => [index("driver_kyc_events_driver_idx").on(t.driverId, t.createdAt)]);
+
+export const appContent = pgTable("app_content", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  kind: text("kind").notNull(), audience: text("audience").notNull(),
+  title: text("title").notNull(), body: text("body"), imageUrl: text("image_url").notNull(),
+  linkUrl: text("link_url"), status: text("status").default("draft").notNull(),
+  startsAt: timestamp("starts_at", { withTimezone: true }), endsAt: timestamp("ends_at", { withTimezone: true }),
+  archivedAt: timestamp("archived_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+}, t => [index("app_content_feed_idx").on(t.kind, t.status, t.audience)]);

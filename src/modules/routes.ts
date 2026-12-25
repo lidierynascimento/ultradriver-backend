@@ -1,3 +1,4 @@
+import { registerAdminAppContent } from "./users/admin-app-content.js";
 import { registerAdminDriverKyc } from "./users/admin-driver-kyc.js";
 import { registerAdminLocations } from "./users/admin-locations.js";
 import { registerAdminManagement } from "./users/admin-registration-management.js";
@@ -22,6 +23,7 @@ export async function registerRoutes(app: FastifyInstance) {
   await app.register(registerAdminManagement);
   await app.register(registerAdminDriverKyc);
   await app.register(registerAdminLocations);
+  await app.register(registerAdminAppContent);
   await app.register(registerMeRoutes);
   await app.register(registerRoleRoutes);
   await app.register(registerDispatchRoutes);
