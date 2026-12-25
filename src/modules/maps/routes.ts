@@ -2,7 +2,8 @@
 import { z } from "zod";
 import { getAuthUser, requireAuth } from "../../middleware/auth.js";
 import { db } from "../../db/index.js";
-import { tripQuotes } from "../../db/schema/index.js";
+import { tripQuotes, serviceCategories } from "../../db/schema/index.js";
+import { isNull } from "drizzle-orm";
 import { calculatePriceCents } from "../trips/service.js";
 
 const GOOGLE_KEY = process.env.GOOGLE_MAPS_API_KEY;
@@ -37,6 +38,9 @@ export async function registerMapsRoutes(app: FastifyInstance) {
     }).safeParse(request.body);
     if (!body.success) return reply.status(400).send({ error: "Dados inválidos" });
     const { origin, destination, category } = body.data;
+    const activeCategories = await db.select({ code: serviceCategories.code }).from(serviceCategories).where(isNull(serviceCategories.archivedAt));
+    const categoryIds = activeCategories.map(c => c.code);
+    if (!categoryIds.includes(category)) return reply.status(400).send({ error: "Categoria indisponível." });
     if (!GOOGLE_KEY) {
       // safe fallback estimate (demo) when key missing
       const distanceMeters = 5200; const durationSeconds = 900;
@@ -56,7 +60,6 @@ export async function registerMapsRoutes(app: FastifyInstance) {
     });
     if (!r.ok) return reply.status(502).send({ error: "Falha ao calcular rota" });
     const data: any = await r.json();
-    const categoryIds = ["ultra", "premium", "mulher", "pet", "moto", "entregas"];
     const routes: { distanceMeters: number; durationSeconds: number; priceCents: number; currency: string; polyline: string | null; prices: Record<string, number> }[] = (data.routes || []).map((route: { distanceMeters?: number; duration?: string; polyline?: { encodedPolyline?: string } }) => {
       const distanceMeters = route.distanceMeters ?? 0;
       const durationSeconds = Number(String(route.duration || "0s").replace("s", "")) || 0;

@@ -1,10 +1,11 @@
+import { randomUUID } from "node:crypto";
 import { syncPrimaryVehicle, syncVehicleDrivers } from "./vehicle-sync.js";
 import type { FastifyInstance } from "fastify";
 import { and, eq, inArray, isNull, isNotNull, ilike, count, or } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "../../db/index.js";
 import { users, profiles, userRoles, driverProfiles, passengerProfiles, userAddresses, vehicles,
-  driverVehicles, vehicleCategories, serviceCategories, adminAudit, driverAvailability, trips } from "../../db/schema/index.js";
+  driverVehicles, vehicleCategories, serviceCategories, adminAudit, driverAvailability, trips, driverKycEvents, tripRatings } from "../../db/schema/index.js";
 import { clerkClient } from "../../middleware/auth.js";
 import { authorizeAdmin } from "./admin-session.js";
 
@@ -23,7 +24,17 @@ const profileSchema = z.object({
   avatarUrl: z.string().url().startsWith("https://").max(2000).nullable().optional(),
   address: addressSchema.optional(),
 });
+const driverInfo = {
+  licenseCategory: z.enum(["A", "B", "AB", "C", "D", "E"]).nullable().optional(),
+  licenseExpiresAt: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+  licenseNumber: z.string().trim().max(20).nullable().optional(),
+  hasEar: z.boolean().nullable().optional(),
+  hasDrivingExperience: z.boolean().nullable().optional(),
+  previousApps: z.string().trim().max(300).nullable().optional(),
+  experienceMonths: z.number().int().min(0).max(900).nullable().optional(),
+};
 const createSchema = profileSchema.extend({
+  ...driverInfo,
   email: z.string().trim().email().max(254).transform(s => s.toLowerCase()),
   password: z.string().min(8).max(128).optional(),
   emailOwnershipConfirmed: z.literal(true),
@@ -31,9 +42,8 @@ const createSchema = profileSchema.extend({
   confirmed: z.literal(true),
 });
 const updateSchema = profileSchema.extend({
+  ...driverInfo,
   approval: z.enum(["pending", "approved", "rejected", "suspended"]).optional(),
-  licenseCategory: z.enum(["A", "B", "AB", "C", "D", "E"]).nullable().optional(),
-  licenseExpiresAt: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
   confirmed: z.literal(true),
 });
 const vehicleSchema = z.object({
@@ -50,14 +60,48 @@ async function protectedTarget(id: string) {
 }
 async function validCategories(codes: string[]) {
   const unique = [...new Set(codes)];
-  const found = await db.select({ code: serviceCategories.code }).from(serviceCategories).where(inArray(serviceCategories.code, unique));
+  const found = await db.select({ code: serviceCategories.code }).from(serviceCategories).where(and(inArray(serviceCategories.code, unique), isNull(serviceCategories.archivedAt)));
   return found.length === unique.length;
 }
 
 export async function registerAdminManagement(app: FastifyInstance) {
   app.get("/admin/categories", async (req, reply) => {
     if (!await authorizeAdmin(req, reply)) return;
-    return { data: await db.select().from(serviceCategories) };
+    return { data: await db.select().from(serviceCategories).where(isNull(serviceCategories.archivedAt)) };
+  });
+  const categorySchema = z.object({
+    code: z.string().trim().toLowerCase().regex(/^[a-z][a-z0-9_]{1,39}$/),
+    name: z.string().trim().min(2).max(80),
+    imageUrl: z.string().url().startsWith("https://").max(2000).nullable().optional(),
+    categoryFeeBps: z.number().int().min(0).max(10000),
+    cancellationFeeCents: z.number().int().min(0).max(1000000), confirmed: z.literal(true),
+  });
+  app.post("/admin/categories", async (req, reply) => {
+    const admin = await authorizeAdmin(req, reply); if (!admin) return;
+    const b = categorySchema.safeParse(req.body);
+    if (!b.success) return reply.code(400).send({ error: "Categoria inválida." });
+    const existing = await db.query.serviceCategories.findFirst({ where: eq(serviceCategories.code, b.data.code) });
+    if (existing) return reply.code(409).send({ error: "Código de categoria já utilizado." });
+    const { confirmed, ...values } = b.data;
+    await db.batch([db.insert(serviceCategories).values(values), db.insert(adminAudit).values({ actorId: admin.id, action: "category.create." + values.code })]);
+    return reply.code(201).send({ code: values.code });
+  });
+  app.patch<{ Params: { code: string } }>("/admin/categories/:code", async (req, reply) => {
+    const admin = await authorizeAdmin(req, reply); if (!admin) return;
+    const b = categorySchema.safeParse(req.body);
+    if (!b.success || b.data.code !== req.params.code) return reply.code(400).send({ error: "Categoria inválida. O código não pode ser alterado." });
+    const { code, confirmed, ...values } = b.data;
+    const rows = await db.update(serviceCategories).set(values).where(and(eq(serviceCategories.code, code), isNull(serviceCategories.archivedAt))).returning();
+    if (!rows.length) return reply.code(404).send({ error: "Categoria não encontrada." });
+    await db.insert(adminAudit).values({ actorId: admin.id, action: "category.update." + code }); return { ok: true };
+  });
+  app.delete<{ Params: { code: string } }>("/admin/categories/:code", async (req, reply) => {
+    const admin = await authorizeAdmin(req, reply); if (!admin) return;
+    if (!confirmation.safeParse(req.body).success) return reply.code(400).send({ error: "Confirmação inválida." });
+    const rows = await db.update(serviceCategories).set({ archivedAt: new Date() })
+      .where(and(eq(serviceCategories.code, req.params.code), isNull(serviceCategories.archivedAt))).returning();
+    if (!rows.length) return reply.code(404).send({ error: "Categoria não encontrada." });
+    await db.insert(adminAudit).values({ actorId: admin.id, action: "category.archive." + req.params.code }); return { ok: true };
   });
   app.get<{ Params: { id: string } }>("/admin/registrations/:id", async (req, reply) => {
     if (!await authorizeAdmin(req, reply)) return;
@@ -77,7 +121,9 @@ export async function registerAdminManagement(app: FastifyInstance) {
     const ids = links.map(l => l.vehicle.id);
     const categories = ids.length ? await db.select().from(vehicleCategories).where(inArray(vehicleCategories.vehicleId, ids)) : [];
     return { ...user, profile: profile || null, address: address || null, roles: roles.map(r => r.role),
-      driver: driver ? { approval: driver.approval, archivedAt: driver.archivedAt, licenseCategory: driver.licenseCategory, licenseExpiresAt: driver.licenseExpiresAt } : null,
+      driver: driver ? { approval: driver.approval, archivedAt: driver.archivedAt, licenseCategory: driver.licenseCategory, licenseExpiresAt: driver.licenseExpiresAt,
+        licenseNumber: driver.licenseNumber, hasEar: driver.hasEar, hasDrivingExperience: driver.hasDrivingExperience,
+        previousApps: driver.previousApps, experienceMonths: driver.experienceMonths } : null,
       passenger: passenger ? { archivedAt: passenger.archivedAt } : null,
       vehicles: links.filter(l => !l.vehicle.archivedAt).map(l => ({ ...l.vehicle, categories: categories.filter(c => c.vehicleId === l.vehicle.id).map(c => c.categoryCode) })) };
   });
@@ -109,7 +155,9 @@ export async function registerAdminManagement(app: FastifyInstance) {
     if (b.address && !existingProfile) await db.insert(userAddresses).values({ userId: id, ...b.address })
       .onConflictDoUpdate({ target: userAddresses.userId, set: { ...b.address, updatedAt: new Date() } });
     for (const role of [...new Set(b.roles)]) {
-      if (role === "driver") await db.insert(driverProfiles).values({ userId: id }).onConflictDoUpdate({ target: driverProfiles.userId, set: { archivedAt: null, approval: "pending", updatedAt: new Date() }, setWhere: isNotNull(driverProfiles.archivedAt) });
+      if (role === "driver") await db.insert(driverProfiles).values({ userId: id,
+        licenseCategory: b.licenseCategory, licenseExpiresAt: b.licenseExpiresAt, licenseNumber: b.licenseNumber,
+        hasEar: b.hasEar, hasDrivingExperience: b.hasDrivingExperience, previousApps: b.previousApps, experienceMonths: b.experienceMonths }).onConflictDoUpdate({ target: driverProfiles.userId, set: { archivedAt: null, approval: "pending", updatedAt: new Date() }, setWhere: isNotNull(driverProfiles.archivedAt) });
       else await db.insert(passengerProfiles).values({ userId: id }).onConflictDoUpdate({ target: passengerProfiles.userId, set: { archivedAt: null } });
       await db.insert(userRoles).values({ userId: id, roleCode: role }).onConflictDoNothing();
     }
@@ -123,7 +171,8 @@ export async function registerAdminManagement(app: FastifyInstance) {
     if (await protectedTarget(id.data)) return reply.code(403).send({ error: "Conta administrativa protegida." });
     const user = await db.query.users.findFirst({ where: eq(users.id, id.data) });
     if (!user) return reply.code(404).send({ error: "Cadastro não encontrado." });
-    const updateDriver = b.data.approval !== undefined || b.data.licenseCategory !== undefined || b.data.licenseExpiresAt !== undefined;
+    const driverFields = ["licenseCategory", "licenseExpiresAt", "licenseNumber", "hasEar", "hasDrivingExperience", "previousApps", "experienceMonths"] as const;
+    const updateDriver = b.data.approval !== undefined || driverFields.some(key => b.data[key] !== undefined);
     if (updateDriver) {
       const driver = await db.query.driverProfiles.findFirst({ where: eq(driverProfiles.userId, id.data) });
       if (!driver || driver.archivedAt) return reply.code(409).send({ error: "Perfil de motorista ativo não encontrado." });
@@ -132,8 +181,10 @@ export async function registerAdminManagement(app: FastifyInstance) {
       .onConflictDoUpdate({ target: profiles.userId, set: { fullName: b.data.name, birthDate: b.data.birthDate, phone: b.data.phone, avatarUrl: b.data.avatarUrl, updatedAt: new Date() } });
     if (b.data.address) await db.insert(userAddresses).values({ userId: id.data, ...b.data.address })
       .onConflictDoUpdate({ target: userAddresses.userId, set: { ...b.data.address, updatedAt: new Date() } });
-    if (b.data.approval || b.data.licenseCategory !== undefined || b.data.licenseExpiresAt !== undefined) {
-      await db.update(driverProfiles).set({ approval: b.data.approval, licenseCategory: b.data.licenseCategory, licenseExpiresAt: b.data.licenseExpiresAt, updatedAt: new Date() }).where(eq(driverProfiles.userId, id.data));
+    if (updateDriver) {
+      await db.update(driverProfiles).set({ approval: b.data.approval, licenseCategory: b.data.licenseCategory, licenseExpiresAt: b.data.licenseExpiresAt,
+        licenseNumber: b.data.licenseNumber, hasEar: b.data.hasEar, hasDrivingExperience: b.data.hasDrivingExperience,
+        previousApps: b.data.previousApps, experienceMonths: b.data.experienceMonths, updatedAt: new Date() }).where(eq(driverProfiles.userId, id.data));
     }
     await audit(admin.id, id.data, "registration.update");
     return { ok: true };
@@ -194,6 +245,20 @@ export async function registerAdminManagement(app: FastifyInstance) {
     await syncPrimaryVehicle(id.data);
     await audit(admin.id, id.data, "vehicle.unlink");
     return { ok: true };
+  });
+  app.post("/admin/vehicles", async (req, reply) => {
+    const admin = await authorizeAdmin(req, reply); if (!admin) return;
+    const b = vehicleSchema.safeParse(req.body);
+    if (!b.success || !await validCategories(b.data.categories)) return reply.code(400).send({ error: "Veículo ou categorias inválidos." });
+    const existing = await db.query.vehicles.findFirst({ where: eq(vehicles.plate, b.data.plate) });
+    if (existing) return reply.code(409).send({ error: "Placa já cadastrada." });
+    const id = randomUUID();
+    await db.batch([
+      db.insert(vehicles).values({ id, plate: b.data.plate, model: b.data.model, color: b.data.color, year: b.data.year }),
+      db.insert(vehicleCategories).values([...new Set(b.data.categories)].map(categoryCode => ({ vehicleId: id, categoryCode }))),
+      audit(admin.id, id, "vehicle.create"),
+    ]);
+    return reply.code(201).send({ id });
   });
   app.patch<{ Params: { id: string } }>("/admin/vehicles/:id", async (req, reply) => {
     const admin = await authorizeAdmin(req, reply); if (!admin) return;

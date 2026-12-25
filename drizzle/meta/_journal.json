@@ -71,6 +71,20 @@
       "when": 1798218625173,
       "tag": "0009_flowery_union_jack",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1798222981595,
+      "tag": "0010_loud_karma",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1798223323517,
+      "tag": "0011_lean_supreme_intelligence",
+      "breakpoints": true
     }
   ]
 }

@@ -9,6 +9,9 @@ describe("admin management authorization", () => {
   it.each([
     ["GET", "/admin/registrations/00000000-0000-4000-8000-000000000001"],
     ["POST", "/admin/registrations"],
+    ["POST", "/admin/vehicles"],
+    ["GET", "/admin/driver-kyc/00000000-0000-4000-8000-000000000001"],
+    ["POST", "/admin/driver-kyc/00000000-0000-4000-8000-000000000001"],
     ["GET", "/admin/locations/cities"],
     ["GET", "/admin/locations/franchises"],
     ["GET", "/admin/categories"],

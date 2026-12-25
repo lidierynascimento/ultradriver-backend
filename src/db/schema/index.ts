@@ -45,6 +45,9 @@ export const passengerProfiles = pgTable("passenger_profiles", {
 
 export const driverProfiles = pgTable("driver_profiles", {
   licenseCategory: text("license_category"), licenseExpiresAt: text("license_expires_at"),
+  licenseNumber: text("license_number"), hasEar: boolean("has_ear"),
+  previousApps: text("previous_apps"), experienceMonths: integer("experience_months"),
+  hasDrivingExperience: boolean("has_driving_experience"),
   archivedAt: timestamp("archived_at", { withTimezone: true }),
   userId: uuid("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
   approval: driverApprovalEnum("approval").default("pending").notNull(),
@@ -223,6 +226,9 @@ export const userAddresses = pgTable("user_addresses", {
 });
 export const serviceCategories = pgTable("service_categories", {
   code: text("code").primaryKey(), name: text("name").notNull(),
+  imageUrl: text("image_url"), categoryFeeBps: integer("category_fee_bps").default(0).notNull(),
+  cancellationFeeCents: integer("cancellation_fee_cents").default(0).notNull(),
+  archivedAt: timestamp("archived_at", { withTimezone: true }),
 });
 export const vehicles = pgTable("vehicles", {
   id: uuid("id").defaultRandom().primaryKey(), plate: text("plate").notNull(),
@@ -253,3 +259,11 @@ export const franchises = pgTable("franchises", {
   status: text("status").default("pending").notNull(), contactEmail: text("contact_email"),
   archivedAt: timestamp("archived_at", { withTimezone: true }),
 });
+
+export const driverKycEvents = pgTable("driver_kyc_events", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  driverId: uuid("driver_id").notNull().references(() => users.id),
+  actorId: uuid("actor_id").notNull().references(() => users.id),
+  action: text("action").notNull(), reason: text("reason").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+}, t => [index("driver_kyc_events_driver_idx").on(t.driverId, t.createdAt)]);
