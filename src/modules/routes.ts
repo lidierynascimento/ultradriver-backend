@@ -1,3 +1,4 @@
+import { registerAdminSessionRoutes } from "./users/admin-session.js";
 import { registerDispatchRoutes } from "./dispatch/routes.js";
 import { registerRoleRoutes } from "./users/roles.js";
 import type { FastifyInstance } from "fastify";
@@ -12,6 +13,7 @@ import { registerPaymentsRoutes } from "./payments/routes.js";
 export async function registerRoutes(app: FastifyInstance) {
   app.get("/health", async () => ({ ok: true, service: "ultradriver-api", db: dbConfigured }));
 
+  await app.register(registerAdminSessionRoutes);
   await app.register(registerMeRoutes);
   await app.register(registerRoleRoutes);
   await app.register(registerDispatchRoutes);

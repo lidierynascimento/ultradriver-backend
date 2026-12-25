@@ -7,7 +7,7 @@ export async function buildApp() {
   const app = Fastify({
     logger: {
       level: process.env.NODE_ENV === "production" ? "info" : "debug",
-      redact: ["req.headers.authorization", "body.password", "body.token"],
+      redact: ["req.headers.authorization", 'req.headers["cf-access-jwt-assertion"]', "body.password", "body.token"],
     },
   });
 
