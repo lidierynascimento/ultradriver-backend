@@ -1,0 +1,26 @@
+{
+  "name": "ultradriver-realtime",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-25",
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "TRIP_ROOM",
+        "class_name": "TripRoom"
+      },
+      {
+        "name": "DRIVER_ROOM",
+        "class_name": "DriverRoom"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": [
+        "TripRoom",
+        "DriverRoom"
+      ]
+    }
+  ]
+}
