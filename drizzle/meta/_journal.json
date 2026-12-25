@@ -50,6 +50,27 @@
       "when": 1797975156365,
       "tag": "0006_blushing_prism",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1798218304759,
+      "tag": "0007_useful_proteus",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1798218459039,
+      "tag": "0008_third_dorian_gray",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1798218625173,
+      "tag": "0009_flowery_union_jack",
+      "breakpoints": true
     }
   ]
 }

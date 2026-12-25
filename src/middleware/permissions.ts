@@ -13,7 +13,7 @@ export async function getAccess(userId: string) {
     .where(eq(userRoles.userId, userId));
   const driver = await db.query.driverProfiles.findFirst({ where: eq(driverProfiles.userId, userId) });
   const permissions = grants.filter(g =>
-    g.role !== "driver" || driver?.approval === "approved"
+    g.role !== "driver" || driver?.approval === "approved" && !driver.archivedAt
   ).map(g => g.permission);
   return { roles: assignments.map(a => a.role), permissions: [...new Set(permissions)] };
 }

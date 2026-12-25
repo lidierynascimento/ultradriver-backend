@@ -1,8 +1,8 @@
 import type { FastifyInstance } from "fastify";
-import { and, count, desc, eq, ilike, or } from "drizzle-orm";
+import { and, count, desc, eq, ilike, or, inArray, isNull } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "../../db/index.js";
-import { users, profiles, userRoles, driverProfiles, passengerProfiles } from "../../db/schema/index.js";
+import { users, profiles, userRoles, driverProfiles, passengerProfiles, driverVehicles, vehicles, trips } from "../../db/schema/index.js";
 import { authorizeAdmin } from "./admin-session.js";
 
 const querySchema = z.object({
@@ -15,6 +15,40 @@ export async function registerAdminDirectoryRoutes(app: FastifyInstance) {
     const admin = await authorizeAdmin(request, reply);
     if (!admin) return;
     const kind = request.params.kind;
+    if (kind === "trips") {
+      const parsed = querySchema.safeParse(request.query);
+      if (!parsed.success) return reply.code(400).send({ error: "Consulta inválida." });
+      const { page, limit, search } = parsed.data;
+      const pattern = `%${search.replace(/[\\%_]/g, "\\$&")}%`;
+      const filter = search ? or(ilike(trips.originAddress, pattern), ilike(trips.destinationAddress, pattern)) : undefined;
+      const [totals, data] = await Promise.all([
+        db.select({ total: count() }).from(trips).where(filter),
+        db.select({ id: trips.id, origin: trips.originAddress, destination: trips.destinationAddress,
+          category: trips.category, status: trips.status, distanceMeters: trips.distanceMeters,
+          priceCents: trips.priceCents, requestedAt: trips.requestedAt, driverName: trips.driverName,
+          passengerName: profiles.fullName }).from(trips).leftJoin(profiles, eq(profiles.userId, trips.userId))
+          .where(filter).orderBy(desc(trips.requestedAt), desc(trips.id)).limit(limit).offset((page - 1) * limit),
+      ]);
+      return { data, pagination: { page, limit, total: totals[0]?.total ?? 0 } };
+    }
+    if (kind === "all") {
+      const parsed = querySchema.safeParse(request.query);
+      if (!parsed.success) return reply.code(400).send({ error: "Consulta inválida." });
+      const { page, limit, search } = parsed.data;
+      const pattern = `%${search.replace(/[\\%_]/g, "\\$&")}%`;
+      const filter = search ? or(ilike(users.email, pattern), ilike(profiles.fullName, pattern)) : undefined;
+      const [totals, rows] = await Promise.all([
+        db.select({ total: count() }).from(users).leftJoin(profiles, eq(profiles.userId, users.id)).where(filter),
+        db.select({ id: users.id, email: users.email, name: profiles.fullName, createdAt: users.createdAt })
+          .from(users).leftJoin(profiles, eq(profiles.userId, users.id)).where(filter)
+          .orderBy(desc(users.createdAt), desc(users.id)).limit(limit).offset((page - 1) * limit),
+      ]);
+      const roles = rows.length ? await db.select().from(userRoles).where(inArray(userRoles.userId, rows.map(r => r.id))) : [];
+      const total = totals[0]?.total ?? 0;
+      return { data: rows.map(r => ({ ...r, status: "registered", vehicleModel: null, vehiclePlate: null,
+        roles: roles.filter(role => role.userId === r.id).map(role => role.roleCode) })),
+        pagination: { page, limit, total, totalPages: Math.ceil(total / limit) } };
+    }
     if (kind !== "drivers" && kind !== "passengers") return reply.code(404).send({ error: "Tipo inválido." });
     const parsed = querySchema.safeParse(request.query);
     if (!parsed.success) return reply.code(400).send({ error: "Consulta inválida." });
@@ -35,13 +69,17 @@ export async function registerAdminDirectoryRoutes(app: FastifyInstance) {
         .leftJoin(passengerProfiles, eq(passengerProfiles.userId, users.id))
         .where(filter).orderBy(desc(users.createdAt), desc(users.id)).limit(limit).offset((page - 1) * limit),
     ]);
+    const linked = kind === "drivers" && rows.length ? await db.select({
+      driverId: driverVehicles.driverId, model: vehicles.model, plate: vehicles.plate,
+    }).from(driverVehicles).innerJoin(vehicles, eq(vehicles.id, driverVehicles.vehicleId))
+      .where(and(inArray(driverVehicles.driverId, rows.map(r => r.id)), isNull(vehicles.archivedAt))) : [];
     const total = totalRows[0]?.total ?? 0;
     return {
       data: rows.map(row => ({
         id: row.id, email: row.email, name: row.name, createdAt: row.createdAt,
         status: kind === "drivers" ? (row.approval ?? "profile_missing") : (row.passengerId ? "registered" : "profile_missing"),
-        vehicleModel: kind === "drivers" ? row.vehicleModel : null,
-        vehiclePlate: kind === "drivers" ? row.vehiclePlate : null,
+        vehicleModel: kind === "drivers" ? (linked.find(v => v.driverId === row.id)?.model || null) : null,
+        vehiclePlate: kind === "drivers" ? (linked.find(v => v.driverId === row.id)?.plate || null) : null,
       })),
       pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
     };

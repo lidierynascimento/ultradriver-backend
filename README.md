@@ -151,3 +151,15 @@ No backend, com CLERK_SECRET_KEY e DATABASE_URL da mesma instância de produçã
 3. `npm run admin:provision -- grant admin@ultradriver.com.br` atribui o papel admin no Neon à conta verificada.
 
 O comando é exclusivo do operador com acesso ao ambiente do backend. As migrations de papéis precisam estar aplicadas. Nenhuma senha deve ser colocada no repositório.
+
+## Gestão administrativa de cadastros
+
+Execute as migrations no banco de produção antes de liberar a versão do painel:
+
+```bash
+npm run db:migrate:runtime
+```
+
+As migrations 0007–0009 criam endereços, veículos, vínculos, categorias, auditoria, cidades e franquias. A 0007 migra placas válidas do perfil legado para vínculos; categorias devem ser escolhidas na central. O despacho respeita as categorias quando o motorista tem categorias configuradas. Sem categorias, preserva o comportamento legado.
+
+O painel usa Cloudflare Access e o backend valida a permissão administrativa. Novas contas móveis são criadas no Clerk pelo backend após confirmação da titularidade do e-mail pelo operador. Contas existentes precisam ter e-mail verificado no Clerk. O arquivamento de um perfil preserva o histórico e impede novo cadastro desse perfil pelo aplicativo. Contas administrativas são protegidas neste módulo.

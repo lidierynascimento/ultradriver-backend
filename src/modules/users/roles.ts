@@ -1,8 +1,10 @@
+import { randomUUID } from "node:crypto";
+import { and } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { eq } from "drizzle-orm";
 import { db } from "../../db/index.js";
-import { driverProfiles, passengerProfiles, profiles, users, userRoles } from "../../db/schema/index.js";
+import { driverProfiles, passengerProfiles, profiles, users, userRoles, vehicles, driverVehicles } from "../../db/schema/index.js";
 import { clerkClient, getAuthUser, requireAuth } from "../../middleware/auth.js";
 
 import { getAccess } from "../../middleware/permissions.js";
@@ -28,16 +30,35 @@ export async function registerRoleRoutes(app: FastifyInstance) {
     }).safeParse(request.body);
     if (!body.success) return reply.status(400).send({ error: "Informe modelo e placa válidos" });
     const { userId } = getAuthUser(request);
-    const [driver] = await db.update(driverProfiles).set({ ...body.data, updatedAt: new Date() })
-      .where(eq(driverProfiles.userId, userId)).returning();
-    if (!driver) return reply.status(404).send({ error: "Perfil de motorista não encontrado" });
-    return { vehicleModel: driver.vehicleModel, vehiclePlate: driver.vehiclePlate };
+    const driver = await db.query.driverProfiles.findFirst({ where: eq(driverProfiles.userId, userId) });
+    if (!driver || driver.archivedAt) return reply.status(404).send({ error: "Perfil de motorista não encontrado" });
+    const existing = await db.query.vehicles.findFirst({ where: eq(vehicles.plate, body.data.vehiclePlate) });
+    if (existing) {
+      const link = await db.select().from(driverVehicles).where(and(eq(driverVehicles.driverId, userId), eq(driverVehicles.vehicleId, existing.id)));
+      if (existing.archivedAt || !link.length) return reply.status(409).send({ error: "Placa já cadastrada. Solicite o vínculo à central." });
+    }
+    const vehicleId = existing?.id ?? randomUUID();
+    if (!existing) {
+      await db.batch([
+        db.insert(vehicles).values({ id: vehicleId, plate: body.data.vehiclePlate, model: body.data.vehicleModel }),
+        db.insert(driverVehicles).values({ driverId: userId, vehicleId }),
+        db.update(driverProfiles).set({ ...body.data, updatedAt: new Date() }).where(eq(driverProfiles.userId, userId)),
+      ]);
+    } else {
+      await db.update(driverProfiles).set({ vehicleModel: existing.model, vehiclePlate: existing.plate, updatedAt: new Date() })
+        .where(eq(driverProfiles.userId, userId));
+    }
+    return { vehicleModel: existing?.model ?? body.data.vehicleModel, vehiclePlate: body.data.vehiclePlate };
   });
   for (const role of ["passenger", "driver"] as const) {
     app.post("/me/" + role, { preHandler: requireAuth }, async (request, reply) => {
       const parsed = registration.safeParse(request.body ?? {});
       if (!parsed.success) return reply.status(400).send({ error: "Nome inválido" });
       const { userId } = getAuthUser(request);
+      const existingProfile = role === "driver"
+        ? await db.query.driverProfiles.findFirst({ where: eq(driverProfiles.userId, userId) })
+        : await db.query.passengerProfiles.findFirst({ where: eq(passengerProfiles.userId, userId) });
+      if (existingProfile?.archivedAt) return reply.status(403).send({ error: "Cadastro arquivado. Entre em contato com o suporte." });
       if (!clerkClient) return reply.status(503).send({ error: "Clerk não configurado" });
       const { clerkUserId } = getAuthUser(request);
       let identity;

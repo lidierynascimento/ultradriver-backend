@@ -42,6 +42,13 @@ export async function registerDispatchRoutes(app: FastifyInstance) {
         AND NOT EXISTS (SELECT 1 FROM trip_offers o WHERE o.driver_id = ${userId} AND o.status = 'pending')
         AND NOT EXISTS (SELECT 1 FROM trips a WHERE a.driver_user_id = ${userId}
           AND a.status IN ('driver_found','driver_en_route','in_progress'))
+        AND (
+          NOT EXISTS (SELECT 1 FROM driver_vehicles dv JOIN vehicles v ON v.id = dv.vehicle_id
+            JOIN vehicle_categories vc ON vc.vehicle_id = v.id WHERE dv.driver_id = ${userId} AND v.archived_at IS NULL)
+          OR EXISTS (SELECT 1 FROM driver_vehicles dv JOIN vehicles v ON v.id = dv.vehicle_id
+            JOIN vehicle_categories vc ON vc.vehicle_id = v.id
+            WHERE dv.driver_id = ${userId} AND v.archived_at IS NULL AND vc.category_code = lower(t.category))
+        )
         AND EXISTS (SELECT 1 FROM driver_availability d WHERE d.user_id = ${userId} AND d.online_until > now())
       ORDER BY t.requested_at LIMIT 1 FOR UPDATE OF t SKIP LOCKED
     ) INSERT INTO trip_offers (trip_id, driver_id, expires_at)
@@ -81,10 +88,23 @@ export async function registerDispatchRoutes(app: FastifyInstance) {
           AND status = 'pending' AND expires_at > now() RETURNING trip_id
       ) UPDATE trips SET driver_user_id = ${userId}, status = 'driver_found',
         driver_name = (SELECT full_name FROM profiles WHERE user_id = ${userId}),
-        driver_vehicle = (SELECT vehicle_model FROM driver_profiles WHERE user_id = ${userId}),
-        driver_plate = (SELECT vehicle_plate FROM driver_profiles WHERE user_id = ${userId})
+        driver_vehicle = coalesce((SELECT v.model FROM driver_vehicles dv JOIN vehicles v ON v.id = dv.vehicle_id
+          JOIN vehicle_categories vc ON vc.vehicle_id = v.id WHERE dv.driver_id = ${userId}
+          AND v.archived_at IS NULL AND vc.category_code = lower(trips.category) ORDER BY v.created_at, v.id LIMIT 1),
+          (SELECT vehicle_model FROM driver_profiles WHERE user_id = ${userId})),
+        driver_plate = coalesce((SELECT v.plate FROM driver_vehicles dv JOIN vehicles v ON v.id = dv.vehicle_id
+          JOIN vehicle_categories vc ON vc.vehicle_id = v.id WHERE dv.driver_id = ${userId}
+          AND v.archived_at IS NULL AND vc.category_code = lower(trips.category) ORDER BY v.created_at, v.id LIMIT 1),
+          (SELECT vehicle_plate FROM driver_profiles WHERE user_id = ${userId}))
         WHERE id = ${parsed.data.id} AND id IN (SELECT trip_id FROM accepted) AND user_id <> ${userId} AND status = 'searching_driver'
           AND requested_at > now() - interval '5 minutes'
+          AND (
+            NOT EXISTS (SELECT 1 FROM driver_vehicles dv JOIN vehicles v ON v.id = dv.vehicle_id
+              JOIN vehicle_categories vc ON vc.vehicle_id = v.id WHERE dv.driver_id = ${userId} AND v.archived_at IS NULL)
+            OR EXISTS (SELECT 1 FROM driver_vehicles dv JOIN vehicles v ON v.id = dv.vehicle_id
+              JOIN vehicle_categories vc ON vc.vehicle_id = v.id
+              WHERE dv.driver_id = ${userId} AND v.archived_at IS NULL AND vc.category_code = lower(trips.category))
+          )
           AND EXISTS (SELECT 1 FROM driver_availability WHERE user_id = ${userId} AND online_until > now())
         RETURNING id`);
       if (!rows.length) return reply.status(409).send({ error: "Corrida indisponível ou motorista offline" });

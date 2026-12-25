@@ -26,6 +26,7 @@ export const profiles = pgTable("profiles", {
   id: uuid("id").defaultRandom().primaryKey(),
   userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
   fullName: text("full_name").notNull(),
+  birthDate: text("birth_date"),
   phone: text("phone"),
   avatarUrl: text("avatar_url"),
   acceptedTermsAt: timestamp("accepted_terms_at", { withTimezone: true }),
@@ -37,11 +38,14 @@ export const profiles = pgTable("profiles", {
 export const driverApprovalEnum = pgEnum("driver_approval", ["pending", "approved", "rejected", "suspended"]);
 
 export const passengerProfiles = pgTable("passenger_profiles", {
+  archivedAt: timestamp("archived_at", { withTimezone: true }),
   userId: uuid("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 });
 
 export const driverProfiles = pgTable("driver_profiles", {
+  licenseCategory: text("license_category"), licenseExpiresAt: text("license_expires_at"),
+  archivedAt: timestamp("archived_at", { withTimezone: true }),
   userId: uuid("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
   approval: driverApprovalEnum("approval").default("pending").notNull(),
   vehicleModel: text("vehicle_model"),
@@ -210,3 +214,42 @@ export const tripOffers = pgTable("trip_offers", {
   uniqueIndex("trip_offers_pending_trip_idx").on(t.tripId).where(drizzleSql`${t.status} = 'pending'`),
   uniqueIndex("trip_offers_pending_driver_idx").on(t.driverId).where(drizzleSql`${t.status} = 'pending'`),
 ]);
+
+export const userAddresses = pgTable("user_addresses", {
+  userId: uuid("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
+  postalCode: text("postal_code"), street: text("street"), number: text("number"),
+  complement: text("complement"), neighborhood: text("neighborhood"), city: text("city"), state: text("state"),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+});
+export const serviceCategories = pgTable("service_categories", {
+  code: text("code").primaryKey(), name: text("name").notNull(),
+});
+export const vehicles = pgTable("vehicles", {
+  id: uuid("id").defaultRandom().primaryKey(), plate: text("plate").notNull(),
+  model: text("model").notNull(), color: text("color"), year: integer("year"),
+  archivedAt: timestamp("archived_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+}, t => [uniqueIndex("vehicles_plate_idx").on(t.plate)]);
+export const driverVehicles = pgTable("driver_vehicles", {
+  driverId: uuid("driver_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  vehicleId: uuid("vehicle_id").notNull().references(() => vehicles.id, { onDelete: "cascade" }),
+}, t => [uniqueIndex("driver_vehicles_pair_idx").on(t.driverId, t.vehicleId)]);
+export const vehicleCategories = pgTable("vehicle_categories", {
+  vehicleId: uuid("vehicle_id").notNull().references(() => vehicles.id, { onDelete: "cascade" }),
+  categoryCode: text("category_code").notNull().references(() => serviceCategories.code),
+}, t => [uniqueIndex("vehicle_categories_pair_idx").on(t.vehicleId, t.categoryCode)]);
+export const adminAudit = pgTable("admin_audit", {
+  id: uuid("id").defaultRandom().primaryKey(), actorId: uuid("actor_id").notNull().references(() => users.id),
+  targetId: uuid("target_id"), action: text("action").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+});
+export const cities = pgTable("cities", {
+  id: uuid("id").defaultRandom().primaryKey(), name: text("name").notNull(), state: text("state").notNull(),
+  archivedAt: timestamp("archived_at", { withTimezone: true }),
+}, t => [uniqueIndex("cities_name_state_idx").on(t.name, t.state)]);
+export const franchises = pgTable("franchises", {
+  id: uuid("id").defaultRandom().primaryKey(), name: text("name").notNull(),
+  cityId: uuid("city_id").notNull().references(() => cities.id),
+  status: text("status").default("pending").notNull(), contactEmail: text("contact_email"),
+  archivedAt: timestamp("archived_at", { withTimezone: true }),
+});
